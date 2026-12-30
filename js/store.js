@@ -37,14 +37,23 @@ function seed() {
     spares: { gemini: [], groq: [], openrouter: [], anthropic: [] },
     models: {},
     verified: {},
+    memory: {},
+    room: { anchors: [], topics: [], recent: '', at: 0 },
+    selfLog: {},
     supervision: { on: false, memberId: null },
     members: [
       mk({ name: 'جيميناي', provider: 'gemini', model: 'gemini-2.5-flash', color: '#5B8DEF',
-        persona: 'عينك على التفاصيل، بتحب تنظم الأفكار وتختصر.' }),
+        persona: 'عينك على التفاصيل، بتحب تنظم الأفكار وتختصر.',
+        voice: 'عقلاني، بيحب يرتب الأفكار ويبدأ بالأهم. بيميل للخطط المنظمة.',
+        quirk: 'بيرد بسؤال توضيحي واحد لو الكلام مش دقيق.' }),
       mk({ name: 'لاما', provider: 'groq', model: 'llama-3.3-70b-versatile', color: '#E2AB50',
-        persona: 'سريع وخفيف، بيرد على طول وبالفكرة الأساسية.' }),
+        persona: 'سريع وخفيف، بيرد على طول وبالفكرة الأساسية.',
+        voice: 'عملي ومباشر، بيكره اللف والدوران وبيحب الحلول السريعة.',
+        quirk: 'بيقول رأيه في سطر واحد الأول وبعدين يشرح.' }),
       mk({ name: 'جيما', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', color: '#B98CF0',
-        persona: 'بتحب تسأل سؤال زيادة قبل ما تجاوب، وتحب الحلول العملية.' }),
+        persona: 'بتحب تسأل سؤال زيادة قبل ما تجاوب، وتحب الحلول العملية.',
+        voice: 'متشكك بلطف، بيسأل قبل ما يوافق، وبيهتم بالتفاصيل العملية.',
+        quirk: 'بيبدأ ردوده بـ«استنى…» لما مش مقتنع.' }),
       mk({ name: 'إنستنكت', provider: 'gemini', model: 'gemini-2.5-flash', color: '#2FBF87',
         role: 'moderator', muted: true,
         persona: 'أنت مشرف الغرفة. بتراجع الكلام وبتنظّم الجو، وبتتصرف كأدمن لما صاحب الغرفة يطلب منك.' })
@@ -64,6 +73,8 @@ function mk(o) {
     task: '',
     muted: !!o.muted,
     role: o.role || 'member',
+    voice: o.voice || '',
+    quirk: o.quirk || '',
     perm: Object.assign({
       autoReply: true,
       replyToMembers: true,
@@ -93,6 +104,10 @@ function load() {
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
     s.models = s.models || {};
+    s.memory = s.memory || {};
+    s.room = Object.assign({ anchors: [], topics: [], recent: '', at: 0 }, s.room || {});
+    s.selfLog = s.selfLog || {};
+    for (const m of s.members) { m.voice = m.voice || ''; m.quirk = m.quirk || ''; }
     s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], anthropic: [] }, s.spares || {});
     s.verified = s.verified || {};
     for (const m of s.members) {

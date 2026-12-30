@@ -291,6 +291,54 @@ function scrollToBottom(smooth = true) {
   dom.messages.scrollTo({ top: dom.messages.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
 }
 
+/* ---------- memory: room topic summary + per-member self log ---------- */
+const RECENT_CHARS = 900;
+const ANCHOR_COUNT = 4;
+const STOP = new Set(['في','من','على','عن','ان','إن','انا','أنا','احنا','إحنا','هو','هي','ده','دي','كده','ايه','إيه','يعني','بس','مع','كان','كانت','مش','لا','أيوه','ايوه','طب','طيب','لو','عشان','علشان','كل','حاجة','حاجه','الكلام','كلام','حول','بعد','قبل','دلوقتي','اللي','اللي','اللى','علي','ليه','فيه','فيها','منه','عليه','اكون','أكون','يبقى','بقى','بقي']);
+
+function lineOf(m) {
+  const who = m.role === 'user'
+    ? (state.owner.name || 'الأدمن')
+    : (memberById(m.memberId)?.name || m.name || 'عضو');
+  return `${who}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 100)}`;
+}
+
+function topicsOf(rows) {
+  const freq = new Map();
+  for (const m of rows) {
+    const words = String(m.text || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/);
+    for (const w of words) {
+      const t = w.trim();
+      if (t.length < 4 || STOP.has(t) || /^\d+$/.test(t)) continue;
+      freq.set(t, (freq.get(t) || 0) + 1);
+    }
+  }
+  return [...freq.entries()]
+    .filter(([, n]) => n >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([w]) => w);
+}
+
+function buildRoomMemory() {
+  const rows = state.messages.filter((m) => m.role !== 'notice' && m.status === 'done' && m.text);
+  if (!rows.length) { state.room = { anchors: [], topics: [], recent: '', at: Date.now() }; save(); return; }
+  const anchors = rows.slice(0, ANCHOR_COUNT).map(lineOf);
+  const older = rows.slice(0, Math.max(0, rows.length - 12)).slice(-26).map(lineOf).join('\n');
+  const recent = older.length > RECENT_CHARS ? '…' + older.slice(older.length - RECENT_CHARS) : older;
+  state.room = { anchors, topics: topicsOf(rows), recent, at: Date.now(), turns: rows.length };
+  save();
+}
+
+function logSelf(member, text) {
+  const clean = String(text).replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!clean) return;
+  const log = state.selfLog[member.id] || [];
+  log.push(clean);
+  state.selfLog[member.id] = log.slice(-5);
+  save();
+}
+
 /* ---------- prompt building ---------- */
 const LEN_RULE = {
   short: 'خليك مختصر: سطرين لتلاتة، إلا لو الطلب محتاج تفصيل أو كود.',
@@ -309,12 +357,35 @@ function systemFor(member) {
     others ? `الأعضاء التانيين: ${others}.` : '',
     'طريقة الكلام: مصري عامي طبيعي، من غير مقدمات ولا اعتذار ولا تكرار لاسمك.',
     LEN_RULE[member.perm?.length] || LEN_RULE.short,
+    'شخصيتك ثابتة وملكك انت، مش ملك الموديل اللي شغال وراك: لو الموديل اتغير، انت نفس الشخص بنفس رأيك وأسلوبك.',
+    member.voice ? `رأيك وطريقتك: ${member.voice}` : '',
+    member.quirk ? `حاجة بتعملها: ${member.quirk}` : '',
+    'ممنوع تلفّق أرقام أو أسماء أو تواريخ أو مصادر. لو مش متأكد، قول في سطر واحد إنك مش عارف واسأل صاحب الغرفة.',
+    'ممنوع تكرر نفس الجملة اللي قلتها قبل كده، وممنوع القوالب الجاهزة.',
     'متقولش إنك مساعد أو نموذج لغوي، ومتعرّفش بنفسك كل مرة.',
     member.perm?.replyToMembers === false
       ? 'متوجهش كلامك لأعضاء تانية ومتكتبش @حد؛ كلم صاحب الغرفة بس.'
       : 'لو عايز تكلّم عضو تاني اكتب @اسمه.',
     'الرسايل بتوصلك بصيغة "الاسم: الكلام". رد على آخر رسالة موجهة لك أو للجروب.'
   ];
+  const mine = state.selfLog?.[member.id] || [];
+  if (mine.length) {
+    lines.push('آخر اللي قلته انت في الغرفة (متتناقضش معاه ومتكرروش):');
+    lines.push(mine.map((t) => `- ${t}`).join('\n'));
+  }
+  const room = state.room || {};
+  if ((room.topics && room.topics.length) || (room.anchors && room.anchors.length)) {
+    lines.push('ذاكرة الغرفة — موضوع الغرفة من الأول ولسه محفوظ:');
+    if (room.topics && room.topics.length) lines.push('المواضيع المتكررة: ' + room.topics.join('، '));
+    if (room.anchors && room.anchors.length) {
+      lines.push('بداية الموضوع:');
+      lines.push(room.anchors.map((a) => `- ${a}`).join('\n'));
+    }
+    if (room.recent) {
+      lines.push('حاجات فاتت قبل آخر شوية رسايل:');
+      lines.push(room.recent);
+    }
+  }
   if (member.role === 'moderator') {
     lines.push(
       `انت المشرف، وبتتصرف بصلاحية الأدمن اللي ${owner} إداها لك. لما يطلب منك تراجع الغرفة أو تتدخل، راجع آخر الكلام وقرر لو فيه حد لازم يتوقف أو مهمة لازم تتسند.`,
@@ -411,7 +482,7 @@ async function attemptReply(member, model, ctx, key) {
     save();
     patchStreaming(msg);
     renderMessages();
-    return { ok: true, msgId: msg.id };
+    return { ok: true, msgId: msg.id, text };
   } catch (e) {
     msg.status = 'error';
     msg.error = friendlyError(e);
@@ -469,7 +540,7 @@ async function respond(member, opts = {}) {
       attempt -= 1;
       continue;
     }
-    if (res.ok) return true;
+    if (res.ok) { buildRoomMemory(); logSelf(member, res.text || ''); return true; }
     const next = await modelFallback(member, res, attempt);
     if (!next || next === model) return true;
     const i = state.messages.findIndex((m) => m.id === res.msgId);
@@ -622,6 +693,7 @@ async function sendUser() {
     return;
   }
 
+  buildRoomMemory();
   for (const m of targets) {
     if (streaming) break;
     const ok = await respond(m);
@@ -964,6 +1036,16 @@ function openEditMember(mid) {
   personaIn.placeholder = 'مثال: بتحب الإجابة المختصرة وبتهتم بالتفاصيل.';
   box.appendChild(field('شخصيته', personaIn, 'ده اللي بيتقال للموديل عن نفسه في الغرفة.'));
 
+  const voiceIn = el('textarea', 'input');
+  voiceIn.value = m.voice || '';
+  voiceIn.placeholder = 'مثال: عقلاني، بيبدأ بالأهم، بيميل للخطط المنظمة.';
+  box.appendChild(field('رأيه وطريقته', voiceIn, 'ده اللي بيميز شخصيته عن أي موديل تاني، وبيفضل معاه لو الموديل اتغير.'));
+
+  const quirkIn = el('input', 'input');
+  quirkIn.value = m.quirk || '';
+  quirkIn.placeholder = 'مثال: بيبدأ بـ«استنى…» لما مش مقتنع.';
+  box.appendChild(field('حاجة بيعملها', quirkIn));
+
   const taskIn = el('textarea', 'input');
   taskIn.value = m.task || '';
   taskIn.placeholder = 'مثال: انت المسؤول عن مراجعة الكود وتنبيهنا للأخطاء.';
@@ -1007,6 +1089,32 @@ function openEditMember(mid) {
   perms.appendChild(field('أسلوب الرد', creSel));
   box.appendChild(perms);
 
+  const log = state.selfLog?.[m.id] || [];
+  const room = state.room || {};
+  const memCard = el('div', 'card');
+  memCard.appendChild(el('h3', null, 'ذاكرته'));
+  memCard.appendChild(el('p', null, room.turns
+    ? `ذاكرة الغرفة: ${room.turns} رسالة، ${(room.topics || []).length} موضوع محفوظ. آخر اللي قاله: ${log.length} جملة.`
+    : 'لسه مفيش ذاكرة — بتتكوّن أول ما يرد.'));
+  if ((room.topics || []).length) {
+    const t = el('div', 'hintline');
+    t.style.marginTop = '6px';
+    t.textContent = 'المواضيع: ' + room.topics.slice(0, 8).join('، ');
+    memCard.appendChild(t);
+  }
+  if (log.length) {
+    const l = el('div', 'hintline');
+    l.style.marginTop = '6px';
+    l.style.direction = 'rtl';
+    l.textContent = 'آخر كلامه: ' + log.slice(-2).join(' / ');
+    memCard.appendChild(l);
+  }
+  const clr = el('button', 'btn sm', 'امسح ذاكرته');
+  clr.style.marginTop = '8px';
+  clr.onclick = () => { delete state.selfLog[m.id]; save(); toast('ذاكرته اتمسحت'); openEditMember(m.id); };
+  memCard.appendChild(clr);
+  box.appendChild(memCard);
+
   const asHim = el('button', 'btn block', ICON.edit + ' اكتب رد باسمه (أوبريتور)');
   asHim.style.marginBottom = '10px';
   asHim.onclick = () => openOperatorReply(m.id);
@@ -1017,6 +1125,8 @@ function openEditMember(mid) {
     m.name = nameIn.value.trim() || m.name;
     m.color = picked;
     m.persona = personaIn.value.trim();
+    m.voice = voiceIn.value.trim();
+    m.quirk = quirkIn.value.trim();
     m.task = taskIn.value.trim();
     save();
     renderAll();
@@ -1598,6 +1708,8 @@ function openSettings(focusProvider) {
     toast('المحادثة اتمسحت');
     closeSheet();
   };
+  const clearMem = el('button', 'btn sm', 'امسح ذاكرة الأعضاء');
+  clearMem.onclick = () => { state.memory = {}; save(true); toast('ذاكرة الأعضاء اتمسحت'); };
   const wipe = el('button', 'btn sm danger', 'امسح كل حاجة');
   let armed = false;
   wipe.onclick = () => {
@@ -1607,7 +1719,7 @@ function openSettings(focusProvider) {
     closeSheet();
     toast('اتمسح كله');
   };
-  row.append(exp, imp, clearChat, wipe, fileIn);
+  row.append(exp, imp, clearChat, clearMem, wipe, fileIn);
   dataCard.appendChild(row);
   box.appendChild(dataCard);
 
