@@ -1,4 +1,4 @@
-const VERSION = 'ghurfa-v2';
+const VERSION = 'ghurfa-v6';
 const SHELL = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const SHELL = [
   './js/app.js',
   './js/store.js',
   './js/providers.js',
+  './js/logos.js',
   './manifest.json',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',

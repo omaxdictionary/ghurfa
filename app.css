@@ -601,3 +601,33 @@ html[dir="ltr"] .switch.on::after { transform: translateX(18px); }
 .mention-row .dm:hover { color: var(--text); border-color: var(--line-2); }
 .mention-empty { font-size: 12px; color: var(--text-3); padding: 10px; text-align: center; }
 .tchip .x { opacity: .6; font-size: 14px; margin-inline-start: 2px; }
+
+/* ===== model logos in circular slots ===== */
+.av.logo {
+  background: color-mix(in srgb, var(--surface-3) 88%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  color: var(--text);
+  display: grid; place-items: center;
+}
+.av.logo svg {
+  width: 60%; height: 60%;
+  display: block;
+  margin: 0;
+  overflow: visible;
+}
+.av.logo-googlegemini { color: #8E7BEF; }
+.av.logo-google { color: #4285F4; }
+.av.logo-meta { color: #0866FF; }
+.av.logo-openai { color: var(--text); }
+.av.logo-anthropic { color: #D97757; }
+.av.logo-deepseek { color: #4D6BFE; }
+.av.logo-nvidia { color: #76B900; }
+.av.logo-mistralai { color: #FA520F; }
+.av.logo-qwen { color: #615CED; }
+.av.logo-moonshotai { color: var(--text); }
+.av.logo-openrouter { color: #6B5BF6; }
+.av.logo-alibabacloud { color: #FF6A00; }
+html[data-theme="light"] .av.logo-qwen { color: #4B45C6; }
+html[data-theme="light"] .av.logo-googlegemini { color: #6B4FD8; }
+html[data-theme="light"] .av.logo-openrouter { color: #5546D6; }

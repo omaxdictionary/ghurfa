@@ -4,6 +4,7 @@ import {
   hasKey, addMessage, findMessage, formatTime, formatDay, resetAll
 } from './store.js';
 import { PROVIDERS, listModels, streamReply, friendlyError, testKey, prettyModelName } from './providers.js';
+import { LOGOS, logoKey } from './logos.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -69,8 +70,12 @@ function initial(name) {
   return n ? n[0] : '?';
 }
 function avatar(m, size) {
-  const s = el('span', 'av', esc(initial(m.name)));
+  const key = logoKey(m);
+  const mark = LOGOS[key];
+  const s = el('span', 'av' + (mark ? ` logo logo-${key}` : ''));
   s.style.setProperty('--c', m.color);
+  if (mark) s.innerHTML = mark;
+  else s.textContent = initial(m.name);
   if (size) { s.style.width = size + 'px'; s.style.height = size + 'px'; }
   return s;
 }
@@ -133,8 +138,16 @@ function msgNode(m) {
   wrap.dataset.id = m.id;
   if (member) wrap.style.setProperty('--c', member.color);
 
-  const av = el('span', 'av', esc(initial(mine ? (state.owner.name || 'أنا') : (member ? member.name : '?'))));
-  av.style.setProperty('--c', mine ? 'var(--accent)' : (member ? member.color : 'var(--text-3)'));
+  let av;
+  if (mine) {
+    av = el('span', 'av', esc(initial(state.owner.name || 'أنا')));
+    av.style.setProperty('--c', 'var(--accent)');
+  } else if (member) {
+    av = avatar(member);
+  } else {
+    av = el('span', 'av', '?');
+    av.style.setProperty('--c', 'var(--text-3)');
+  }
   wrap.appendChild(av);
 
   const body = el('div', 'body');
