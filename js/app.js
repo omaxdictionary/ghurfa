@@ -136,7 +136,10 @@ function msgNode(m) {
   const mine = m.role === 'user';
   const wrap = el('div', 'msg' + (mine ? ' me' : '') + (m.status === 'error' ? ' error' : ''));
   wrap.dataset.id = m.id;
-  if (member) wrap.style.setProperty('--c', member.color);
+  if (member) {
+    wrap.style.setProperty('--c', member.color);
+    wrap.classList.add('brand-' + logoKey(member));
+  }
 
   let av;
   if (mine) {

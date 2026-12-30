@@ -631,3 +631,44 @@ html[dir="ltr"] .switch.on::after { transform: translateX(18px); }
 html[data-theme="light"] .av.logo-qwen { color: #4B45C6; }
 html[data-theme="light"] .av.logo-googlegemini { color: #6B4FD8; }
 html[data-theme="light"] .av.logo-openrouter { color: #5546D6; }
+
+/* ===== per-model brand identity ===== */
+.msg .name { color: var(--brand, var(--text)); }
+.msg:not(.me) .text {
+  background: color-mix(in srgb, var(--brand, var(--surface)) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand, var(--line)) 24%, transparent);
+  border-radius: var(--r-lg);
+  padding: 10px 14px;
+  display: inline-block;
+  max-width: 100%;
+}
+.msg:not(.me) .text:empty { display: none; }
+.msg.error .text { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 28%, transparent); }
+
+.msg.brand-deepseek { --brand: #6B87FF; }
+.msg.brand-anthropic { --brand: #E08A6B; }
+.msg.brand-googlegemini { --brand: #A392FF; }
+.msg.brand-google { --brand: #6FA8FF; }
+.msg.brand-openai { --brand: #E8EAED; }
+.msg.brand-groq { --brand: #FF7059; }
+.msg.brand-meta { --brand: #6AA0FF; }
+.msg.brand-qwen { --brand: #9C8CFF; }
+.msg.brand-nvidia { --brand: #93D62B; }
+.msg.brand-mistralai { --brand: #FF7A45; }
+.msg.brand-moonshotai { --brand: #C9CDD4; }
+.msg.brand-openrouter { --brand: #A08CFF; }
+.msg.brand-alibabacloud { --brand: #FF8A3D; }
+
+html[data-theme="light"] .msg.brand-deepseek { --brand: #2F4FD8; }
+html[data-theme="light"] .msg.brand-anthropic { --brand: #B85A34; }
+html[data-theme="light"] .msg.brand-googlegemini { --brand: #5B41C9; }
+html[data-theme="light"] .msg.brand-google { --brand: #1A6BE0; }
+html[data-theme="light"] .msg.brand-openai { --brand: #14161A; }
+html[data-theme="light"] .msg.brand-groq { --brand: #C93A22; }
+html[data-theme="light"] .msg.brand-meta { --brand: #0B54C9; }
+html[data-theme="light"] .msg.brand-qwen { --brand: #4B45C6; }
+html[data-theme="light"] .msg.brand-nvidia { --brand: #4F7A00; }
+html[data-theme="light"] .msg.brand-mistralai { --brand: #C1440E; }
+html[data-theme="light"] .msg.brand-moonshotai { --brand: #2A2E35; }
+html[data-theme="light"] .msg.brand-openrouter { --brand: #4B3FBF; }
+html[data-theme="light"] .msg.brand-alibabacloud { --brand: #B34A00; }
