@@ -11,6 +11,12 @@ const ERR = {
   empty: 'الموديل مردّش بأي كلام. جرّب تاني أو غيّر الموديل.'
 };
 
+function fail(msg, status) {
+  const e = new Error(msg);
+  e.status = status;
+  return e;
+}
+
 async function explain(res) {
   let body = '';
   try { body = await res.text(); } catch {}
@@ -76,7 +82,7 @@ export const PROVIDERS = {
     },
     async listModels(key) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       const j = await res.json();
       const out = (j.models || [])
         .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
@@ -104,7 +110,7 @@ export const PROVIDERS = {
           generationConfig: { temperature, topP: 0.95, maxOutputTokens: maxTokens }
         })
       });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       let any = false;
       for await (const data of sse(res)) {
         let j;
@@ -137,7 +143,7 @@ export const PROVIDERS = {
     },
     async listModels(key) {
       const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       const j = await res.json();
       const out = (j.data || [])
         .map((m) => m.id)
@@ -152,7 +158,7 @@ export const PROVIDERS = {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       let any = false;
       for await (const data of sse(res)) {
         if (data === '[DONE]') break;
@@ -182,7 +188,7 @@ export const PROVIDERS = {
     },
     async listModels(key) {
       const res = await fetch('https://openrouter.ai/api/v1/models');
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       const j = await res.json();
       const out = (j.data || [])
         .filter((m) => String(m.id).endsWith(':free'))
@@ -201,7 +207,7 @@ export const PROVIDERS = {
         },
         body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       let any = false;
       for await (const data of sse(res)) {
         if (data === '[DONE]') break;
@@ -230,7 +236,7 @@ export const PROVIDERS = {
     },
     async listModels(key) {
       const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key) });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       const j = await res.json();
       return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
     },
@@ -247,7 +253,7 @@ export const PROVIDERS = {
           messages: messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }))
         })
       });
-      if (!res.ok) throw new Error(await explain(res));
+      if (!res.ok) throw fail(await explain(res), res.status);
       let any = false;
       for await (const data of sse(res)) {
         let j; try { j = JSON.parse(data); } catch { continue; }

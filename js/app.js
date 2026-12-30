@@ -319,38 +319,44 @@ function patchStreaming(msg) {
   if (isAtBottom()) scrollToBottom(false);
 }
 
-async function respond(member, opts = {}) {
-  const key = (state.keys[member.provider] || '').trim();
-  if (!key) {
-    toast(`${member.name} محتاج مفتاح ${PROVIDERS[member.provider]?.short || member.provider}`, 'err');
-    return false;
-  }
+async function liveModels(provider, force = false) {
+  const cache = state.models[provider];
+  if (!force && cache && cache.length) return cache;
+  const key = (state.keys[provider] || '').trim();
+  if (!key) return [];
+  const list = await listModels(provider, key);
+  state.models[provider] = list.map((x) => ({ id: x.id, label: x.label || x.id, free: !!x.free }));
+  save();
+  return state.models[provider];
+}
+
+async function ensureModel(member) {
+  try {
+    const list = await liveModels(member.provider);
+    if (!list || !list.length) return;
+    if (!list.some((x) => x.id === member.model)) {
+      const old = member.model;
+      member.model = list[0].id;
+      save();
+      pushNotice(`موديل ${member.name} اتغيّر`, `${old} مش متاح على حسابك — بقى ${member.model}.`);
+    }
+  } catch { /* offline: keep what we have and let the request speak */ }
+}
+
+async function attemptReply(member, model, ctx) {
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
-    text: '', status: 'streaming', replyTo: opts.replyTo || null
+    text: '', status: 'streaming', replyTo: ctx.replyTo || null
   });
   renderMessages();
-
   const controller = new AbortController();
   streaming = { controller, msgId: msg.id };
   setSendState();
-
-  const before = msg.ts;
-  const ctx = contextFor(member, before);
-  if (opts.instruction) ctx.push({ role: 'user', content: opts.instruction });
-  if (opts.replyTo) {
-    const q = findMessage(opts.replyTo);
-    if (q) {
-      const who = q.role === 'user' ? (state.owner.name || 'الأدمن') : (memberById(q.memberId)?.name || 'عضو');
-      ctx.push({ role: 'user', content: `رد على رسالة ${who} دي تحديدًا: "${q.text}"` });
-    }
-  }
-
   let text = '';
   try {
     for await (const chunk of streamReply({
-      provider: member.provider, key, model: member.model,
-      system: systemFor(member), messages: ctx, signal: controller.signal,
+      provider: member.provider, key: (state.keys[member.provider] || '').trim(), model,
+      system: systemFor(member), messages: ctx.messages, signal: controller.signal,
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
       maxTokens: MAXTOK[member.perm?.length] ?? 2048
     })) {
@@ -360,20 +366,71 @@ async function respond(member, opts = {}) {
     }
     if (!text.trim()) throw new Error('الموديل مردّش بأي كلام.');
     msg.status = 'done';
+    msg.model = model;
     if (member.role === 'moderator') applyModeration(msg, member);
     save();
     patchStreaming(msg);
     renderMessages();
+    return { ok: true, msgId: msg.id };
   } catch (e) {
     msg.status = 'error';
     msg.error = friendlyError(e);
     msg.text = '';
     save();
     renderMessages();
+    return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error };
   } finally {
     streaming = null;
     setSendState();
   }
+}
+
+async function modelFallback(member, res, attempt) {
+  const notAvailable = res.status === 404 || /مش متاح على حسابك/.test(res.error || '');
+  const busy = res.status === 429 || /مزنوقة/.test(res.error || '');
+  if (!notAvailable && !busy) return null;
+  let list = [];
+  try { list = await liveModels(member.provider, true); } catch { return null; }
+  if (!list.length) return null;
+  const pool = member.provider === 'openrouter' ? list.filter((x) => x.free !== false) : list;
+  const usable = pool.length ? pool : list;
+  const next = usable.find((x) => x.id !== member.model);
+  return next ? next.id : null;
+}
+
+async function respond(member, opts = {}) {
+  const key = (state.keys[member.provider] || '').trim();
+  if (!key) {
+    toast(`${member.name} محتاج مفتاح ${PROVIDERS[member.provider]?.short || member.provider}`, 'err');
+    return false;
+  }
+  await ensureModel(member);
+
+  const before = Date.now() + 2;
+  const messages = contextFor(member, before);
+  if (opts.instruction) messages.push({ role: 'user', content: opts.instruction });
+  if (opts.replyTo) {
+    const q = findMessage(opts.replyTo);
+    if (q) {
+      const who = q.role === 'user' ? (state.owner.name || 'الأدمن') : (memberById(q.memberId)?.name || 'عضو');
+      messages.push({ role: 'user', content: `رد على رسالة ${who} دي تحديدًا: "${q.text}"` });
+    }
+  }
+
+  let model = member.model;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo });
+    if (res.ok) return true;
+    const next = await modelFallback(member, res, attempt);
+    if (!next || next === model) return true;
+    const i = state.messages.findIndex((m) => m.id === res.msgId);
+    if (i >= 0) state.messages.splice(i, 1);
+    member.model = next;
+    save();
+    pushNotice(`غيّرت موديل ${member.name}`, `${model} مش نافع (${res.error}) — بجرّب ${next}.`);
+    model = next;
+  }
+  renderAll();
   return true;
 }
 
@@ -1171,6 +1228,19 @@ function openReplyPicker(msgId) {
   openSheet('رد على الرسالة', box);
 }
 
+/* ----- keep members on models the account actually has ----- */
+async function syncProvider(pid) {
+  try {
+    const list = await liveModels(pid, true);
+    if (!list.length) return;
+    let changed = 0;
+    for (const m of state.members.filter((x) => x.provider === pid)) {
+      if (!list.some((x) => x.id === m.model)) { m.model = list[0].id; changed += 1; }
+    }
+    if (changed) { save(); renderAll(); }
+  } catch { /* key rejected: the test button already said so */ }
+}
+
 /* ----- settings ----- */
 function openSettings(focusProvider) {
   const box = el('div');
@@ -1187,8 +1257,10 @@ function openSettings(focusProvider) {
     const labelRow = el('div', 'row between');
     labelRow.style.marginBottom = '6px';
     const has = hasKey(pid);
+    const ok = !!state.verified[pid];
+    const label = ok ? 'متحقق ✓' : (has ? 'محفوظ — مش متحقق' : 'فاضي');
     labelRow.innerHTML = `<label style="font-size:12.5px;color:var(--text-2)">${esc(p.name)}</label>
-      <span class="badge ${has ? '' : 'mut'}">${has ? 'محفوظ' : 'فاضي'}</span>`;
+      <span class="badge ${ok ? '' : 'mut'}">${label}</span>`;
     wrap.appendChild(labelRow);
 
     const row = el('div', 'row');
@@ -1202,8 +1274,11 @@ function openSettings(focusProvider) {
     const saveBtn = el('button', 'btn sm', 'حفظ');
     saveBtn.onclick = () => {
       state.keys[pid] = inp.value.trim();
+      state.verified[pid] = false;
+      state.models[pid] = [];
       save(true);
       toast(state.keys[pid] ? `مفتاح ${p.short} اتحفظ` : 'اتشال');
+      if (state.keys[pid]) syncProvider(pid);
       openSettings(pid);
     };
     const testBtn = el('button', 'btn sm', 'اختبر');
@@ -1222,11 +1297,15 @@ function openSettings(focusProvider) {
       testBtn.textContent = 'اختبر';
       if (r.ok) {
         result.style.color = 'var(--accent-2)';
-        result.textContent = '✓ ' + (r.detail || 'المفتاح شغال');
         state.keys[pid] = k;
+        state.verified[pid] = true;
         save(true);
+        syncProvider(pid).then(() => {
+          const list = state.models[pid] || [];
+          if (list.length) result.textContent = `✓ ${r.detail || 'المفتاح شغال'} · ${list.length} موديل اتقرأ من حسابك`;
+        });
         const badge = labelRow.querySelector('.badge');
-        if (badge) { badge.textContent = 'محفوظ'; badge.classList.remove('mut'); }
+        if (badge) { badge.textContent = 'متحقق ✓'; badge.classList.remove('mut'); }
       } else {
         result.style.color = 'var(--danger)';
         result.textContent = '✕ ' + (r.why || 'المفتاح مش شغال');

@@ -1,0 +1,30 @@
+import puppeteer from 'puppeteer-core';
+const BASE='http://127.0.0.1:8123/';
+const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox']});
+const p=await b.newPage();
+await p.setViewport({width:420,height:900,deviceScaleFactor:2});
+const pre={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+await p.setRequestInterception(true);
+p.on('request',(req)=>{
+  const u=req.url();
+  if(req.method()==='OPTIONS') return req.respond({status:204,headers:pre,body:''});
+  if(u.includes('api.groq.com/openai/v1/models')) return req.respond({status:200,headers:{...pre,'Content-Type':'application/json'},body:JSON.stringify({data:[{id:'llama-9-versatile'},{id:'openai/gpt-oss-120b'}]})});
+  req.continue();
+});
+await p.goto(BASE,{waitUntil:'networkidle2'});
+await p.evaluate(()=>localStorage.clear());
+await p.reload({waitUntil:'networkidle2'});
+await new Promise(r=>setTimeout(r,1200));
+const badges=()=>p.evaluate(()=>[...document.querySelectorAll('.card:first-child .badge')].map(x=>x.textContent.trim()));
+console.log('fresh:',JSON.stringify(await badges()));
+// type groq key and press اختبر (index 1 -> test button is buttons[3])
+const ins=await p.$$('.card:first-child input');
+await ins[1].type('gsk_GOOD');
+const bs=await p.$$('.card:first-child button');
+await bs[3].click();
+await new Promise(r=>setTimeout(r,4000));
+console.log('after test:',JSON.stringify(await badges()));
+console.log('models cached:',await p.evaluate(()=>JSON.stringify(JSON.parse(localStorage.getItem('ghurfa.state.v1')).models)));
+console.log('member models:',await p.evaluate(()=>JSON.parse(localStorage.getItem('ghurfa.state.v1')).members.map(m=>m.name+':'+m.model)));
+await p.screenshot({path:'/tmp/b-badge.png'});
+await b.close();

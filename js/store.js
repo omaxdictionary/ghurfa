@@ -34,6 +34,8 @@ function seed() {
     owner: { name: 'عمر' },
     theme: 'dark',
     keys: { gemini: '', groq: '', openrouter: '', anthropic: '' },
+    models: {},
+    verified: {},
     supervision: { on: false, memberId: null },
     members: [
       mk({ name: 'جيميناي', provider: 'gemini', model: 'gemini-2.5-flash', color: '#5B8DEF',
@@ -89,6 +91,8 @@ function load() {
     s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', anthropic: '' }, s.keys || {});
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
+    s.models = s.models || {};
+    s.verified = s.verified || {};
     for (const m of s.members) {
       m.perm = Object.assign({ autoReply: true, replyToMembers: true, moderatable: true, length: 'short', creativity: 'balanced' }, m.perm || {});
     }
