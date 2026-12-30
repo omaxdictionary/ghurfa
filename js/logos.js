@@ -33,6 +33,11 @@ const RULES = [
 
 const BY_PROVIDER = { gemini: 'googlegemini', groq: 'groq', openrouter: 'openrouter', anthropic: 'anthropic' };
 
+export const KNOWN_BRANDS = new Set([
+  'googlegemini', 'google', 'meta', 'openai', 'deepseek', 'qwen',
+  'nvidia', 'mistralai', 'moonshotai', 'anthropic', 'alibabacloud'
+]);
+
 export function logoKey(member) {
   const id = String(member?.model || '');
   for (const [re, key] of RULES) if (re.test(id)) return key;

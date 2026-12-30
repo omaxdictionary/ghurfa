@@ -4,7 +4,7 @@ import {
   hasKey, addMessage, findMessage, formatTime, formatDay, resetAll
 } from './store.js';
 import { PROVIDERS, listModels, streamReply, friendlyError, testKey, prettyModelName } from './providers.js';
-import { LOGOS, logoKey } from './logos.js';
+import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -59,6 +59,14 @@ let installPrompt = null;
 let openSheetClose = null;
 
 /* ---------- small ui helpers ---------- */
+const ID_COLOURS = ['#7C8CF8', '#6FB3A8', '#C98BD9', '#E0A458', '#7FB069', '#D97B8A', '#9B8BF4', '#5FA8D3'];
+function idColour(member) {
+  const src = String(member.model || member.name || '');
+  let h = 0;
+  for (let i = 0; i < src.length; i += 1) h = (h * 31 + src.charCodeAt(i)) % 997;
+  return ID_COLOURS[h % ID_COLOURS.length];
+}
+
 function modelLabel(provider, id) {
   if (!id) return '';
   const cached = (state.models[provider] || []).find((x) => x.id === id);
@@ -138,7 +146,9 @@ function msgNode(m) {
   wrap.dataset.id = m.id;
   if (member) {
     wrap.style.setProperty('--c', member.color);
-    wrap.classList.add('brand-' + logoKey(member));
+    const key = logoKey(member);
+    if (KNOWN_BRANDS.has(key)) wrap.classList.add('brand-' + key);
+    else wrap.style.setProperty('--brand', idColour(member));
   }
 
   let av;
