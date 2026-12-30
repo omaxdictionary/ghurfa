@@ -52,10 +52,10 @@ async function* sse(res) {
   }
 }
 
-function oaiBody(model, system, messages) {
+function oaiBody(model, system, messages, temperature = 0.85, maxTokens = 2048) {
   const msgs = system ? [{ role: 'system', content: system }] : [];
   for (const m of messages) msgs.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content });
-  return { model, messages: msgs, stream: true, temperature: 0.85, max_tokens: 2048 };
+  return { model, messages: msgs, stream: true, temperature, max_tokens: maxTokens };
 }
 
 export const PROVIDERS = {
@@ -77,7 +77,7 @@ export const PROVIDERS = {
         .map((m) => ({ id: m.name.replace(/^models\//, ''), label: (m.displayName || m.name).replace(/^models\//, '') }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048 }) {
       const contents = [];
       for (const m of messages) {
         const role = m.role === 'assistant' ? 'model' : 'user';
@@ -94,7 +94,7 @@ export const PROVIDERS = {
         body: JSON.stringify({
           systemInstruction: system ? { parts: [{ text: system }] } : undefined,
           contents,
-          generationConfig: { temperature: 0.9, topP: 0.95, maxOutputTokens: 2048 }
+          generationConfig: { temperature, topP: 0.95, maxOutputTokens: maxTokens }
         })
       });
       if (!res.ok) throw new Error(await explain(res));
@@ -131,12 +131,12 @@ export const PROVIDERS = {
         .map((m) => ({ id: m, label: m }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048 }) {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify(oaiBody(model, system, messages))
+        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
       if (!res.ok) throw new Error(await explain(res));
       let any = false;
@@ -168,7 +168,7 @@ export const PROVIDERS = {
         .map((m) => ({ id: m.id, label: (m.name || m.id).replace(/\s*\(free\)$/i, ''), free: true }));
       return out.sort((a, b) => a.label.localeCompare(b.label));
     },
-    async *stream({ key, model, system, messages, signal }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048 }) {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal,
@@ -178,7 +178,7 @@ export const PROVIDERS = {
           'HTTP-Referer': location.origin,
           'X-Title': 'Ghurfa'
         },
-        body: JSON.stringify(oaiBody(model, system, messages))
+        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
       if (!res.ok) throw new Error(await explain(res));
       let any = false;
@@ -207,14 +207,14 @@ export const PROVIDERS = {
       const j = await res.json();
       return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
     },
-    async *stream({ key, model, system, messages, signal }) {
+    async *stream({ key, model, system, messages, signal, maxTokens = 2048 }) {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         signal,
         headers: { ...apiHeaders(key), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
-          max_tokens: 2048,
+          max_tokens: maxTokens,
           system: system || undefined,
           stream: true,
           messages: messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }))
@@ -260,10 +260,10 @@ export async function listModels(provider, key) {
   return p.listModels(key);
 }
 
-export async function* streamReply({ provider, key, model, system, messages, signal }) {
+export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal });
+  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens });
 }
 
 export function friendlyError(e) {

@@ -136,6 +136,7 @@ function msgNode(m) {
   head.appendChild(name);
   if (member && member.role === 'moderator') head.appendChild(el('span', 'tag', 'مشرف'));
   if (member && member.muted) head.appendChild(el('span', 'tag', 'مكتوم'));
+  if (m.byOperator) head.appendChild(el('span', 'tag', 'بصلاحية المشرف'));
   head.appendChild(el('span', 'time', formatTime(m.ts)));
   body.appendChild(head);
 
@@ -251,6 +252,13 @@ function scrollToBottom(smooth = true) {
 }
 
 /* ---------- prompt building ---------- */
+const LEN_RULE = {
+  short: 'خليك مختصر: سطرين لتلاتة، إلا لو الطلب محتاج تفصيل أو كود.',
+  medium: 'من 4 لـ 8 سطور، منظمين.',
+  long: 'تفصيل كامل ومنظم لما الطلب يستاهل.'
+};
+const TEMP = { calm: 0.45, balanced: 0.85, bold: 1.1 };
+const MAXTOK = { short: 700, medium: 1400, long: 2600 };
 function systemFor(member) {
   const owner = state.owner.name || 'عمر';
   const others = state.members.filter((m) => m.id !== member.id).map((m) => m.name).join('، ');
@@ -260,9 +268,11 @@ function systemFor(member) {
     member.task ? `مهمتك في الغرفة: ${member.task}` : '',
     others ? `الأعضاء التانيين: ${others}.` : '',
     'طريقة الكلام: مصري عامي طبيعي، من غير مقدمات ولا اعتذار ولا تكرار لاسمك.',
-    'خليك مختصر: سطرين لتلاتة، إلا لو الطلب محتاج تفصيل أو كود.',
+    LEN_RULE[member.perm?.length] || LEN_RULE.short,
     'متقولش إنك مساعد أو نموذج لغوي، ومتعرّفش بنفسك كل مرة.',
-    'لو عايز تكلّم عضو تاني اكتب @اسمه.',
+    member.perm?.replyToMembers === false
+      ? 'متوجهش كلامك لأعضاء تانية ومتكتبش @حد؛ كلم صاحب الغرفة بس.'
+      : 'لو عايز تكلّم عضو تاني اكتب @اسمه.',
     'الرسايل بتوصلك بصيغة "الاسم: الكلام". رد على آخر رسالة موجهة لك أو للجروب.'
   ];
   if (member.role === 'moderator') {
@@ -340,7 +350,9 @@ async function respond(member, opts = {}) {
   try {
     for await (const chunk of streamReply({
       provider: member.provider, key, model: member.model,
-      system: systemFor(member), messages: ctx, signal: controller.signal
+      system: systemFor(member), messages: ctx, signal: controller.signal,
+      temperature: TEMP[member.perm?.creativity] ?? 0.85,
+      maxTokens: MAXTOK[member.perm?.length] ?? 2048
     })) {
       text += chunk;
       msg.text = text;
@@ -449,7 +461,7 @@ function targetsForRound() {
     const m = memberById(activeTarget);
     return m && !m.muted ? [m] : [];
   }
-  return state.members.filter((m) => !m.muted && m.role !== 'moderator');
+  return state.members.filter((m) => !m.muted && m.role !== 'moderator' && m.perm?.autoReply !== false);
 }
 
 async function sendUser() {
@@ -503,6 +515,8 @@ function renderAll() {
 }
 
 function wire() {
+  $('#btnPreview').innerHTML = ICON.eye;
+  $('#btnPreview').onclick = () => openPreview(lastCode(), 'المعاينة');
   $('#btnMembers').innerHTML = ICON.users;
   $('#btnSettings').innerHTML = ICON.gear;
   $('#sheetClose').innerHTML = ICON.close;
@@ -654,6 +668,21 @@ function openMembers() {
     box.appendChild(row);
   }
 
+  const log = state.messages.filter((x) => x.role === 'notice').slice(-8).reverse();
+  if (log.length) {
+    const lc = el('div', 'card');
+    lc.appendChild(el('h3', null, 'سجل الإدارة'));
+    lc.appendChild(el('p', null, 'كل إجراء اتعمل في الغرفة، ظاهر ليك كصاحب الغرفة.'));
+    for (const n of log) {
+      const r = el('div', 'sub');
+      r.style.marginTop = '8px';
+      r.style.fontSize = '12.5px';
+      r.innerHTML = `<b style="color:var(--text)">${esc(n.title || '')}</b> · ${esc(String(n.text || '').slice(0, 80))}`;
+      lc.appendChild(r);
+    }
+    box.appendChild(lc);
+  }
+
   const add = el('button', 'btn primary block', ICON.plus + ' إضافة عضو');
   add.style.marginTop = '16px';
   add.onclick = openAddMember;
@@ -722,6 +751,49 @@ function openEditMember(mid) {
   taskIn.value = m.task || '';
   taskIn.placeholder = 'مثال: انت المسؤول عن مراجعة الكود وتنبيهنا للأخطاء.';
   box.appendChild(field('المهمة المسندة', taskIn, 'بتتضاف لكل ردوده لحد ما تشيلها.'));
+
+  const perms = el('div', 'card');
+  perms.appendChild(el('h3', null, 'الصلاحيات'));
+  perms.appendChild(el('p', null, 'كل عضو بيتظبط لوحده — مفيش مفتاح واحد للكل.'));
+
+  const permRow = (label, sub, key) => {
+    const r = el('div', 'row between');
+    r.style.marginTop = '12px';
+    const t = el('div', 'grow');
+    t.innerHTML = `<div style="font-size:13px">${esc(label)}</div><div class="sub" style="font-size:11.5px;color:var(--text-3)">${esc(sub)}</div>`;
+    r.appendChild(t);
+    r.appendChild(switchBtn(m.perm[key] !== false, (on) => { m.perm[key] = on; save(); }));
+    return r;
+  };
+  perms.appendChild(permRow('يرد على رسايل الجروب', 'لو قفلتها، مش هيرد غير لما تطلب منه بنفسك', 'autoReply'));
+  perms.appendChild(permRow('يكلّم أعضاء تانية', 'يقدر يوجّه كلامه لعضو تاني بـ @', 'replyToMembers'));
+  perms.appendChild(permRow('المشرف يقدر يتصرف فيه', 'يكتمه أو يكلّفه بمهمة', 'moderatable'));
+
+  const lenSel = el('select', 'select');
+  for (const [v, t] of [['short', 'قصير'], ['medium', 'متوسط'], ['long', 'مفصّل']]) {
+    const o = el('option', null, t);
+    o.value = v;
+    if ((m.perm.length || 'short') === v) o.selected = true;
+    lenSel.appendChild(o);
+  }
+  lenSel.onchange = () => { m.perm.length = lenSel.value; save(); };
+  perms.appendChild(field('طول الرد', lenSel));
+
+  const creSel = el('select', 'select');
+  for (const [v, t] of [['calm', 'هادي ومحدد'], ['balanced', 'متوازن'], ['bold', 'جريء وخيالي']]) {
+    const o = el('option', null, t);
+    o.value = v;
+    if ((m.perm.creativity || 'balanced') === v) o.selected = true;
+    creSel.appendChild(o);
+  }
+  creSel.onchange = () => { m.perm.creativity = creSel.value; save(); };
+  perms.appendChild(field('أسلوب الرد', creSel));
+  box.appendChild(perms);
+
+  const asHim = el('button', 'btn block', ICON.edit + ' اكتب رد باسمه (أوبريتور)');
+  asHim.style.marginBottom = '10px';
+  asHim.onclick = () => openOperatorReply(m.id);
+  box.appendChild(asHim);
 
   const saveBtn = el('button', 'btn primary block', 'حفظ التعديلات');
   saveBtn.onclick = () => {
@@ -966,6 +1038,7 @@ function openMessageActions(mid) {
   const box = el('div');
   const rows = [];
   if (m.role !== 'user') rows.push([ICON.reply, 'خلّي حد يرد على الرسالة دي', () => { closeSheet(); setTimeout(() => openReplyPicker(mid), 200); }]);
+  if (codeFrom(m)) rows.push([ICON.eye, 'اعرض النتيجة في معاينة', () => { closeSheet(); setTimeout(() => openPreview(codeFrom(m), 'معاينة الكود'), 220); }]);
   rows.push([ICON.copy, 'انسخ النص', async () => {
     try { await navigator.clipboard.writeText(m.text || ''); toast('اتنسخ'); }
     catch { toast('مش قادر أنسخ', 'err'); }
@@ -984,6 +1057,88 @@ function openMessageActions(mid) {
     box.appendChild(b);
   }
   openSheet('الرسالة', box);
+}
+
+/* ----- live preview (sandboxed iframe) ----- */
+function codeFrom(m) {
+  if (!m || !m.text) return null;
+  const blocks = [...m.text.matchAll(/```([a-z0-9+#-]*)\n?([\s\S]*?)```/gi)].map((x) => ({ lang: (x[1] || '').toLowerCase(), code: x[2] }));
+  const html = blocks.filter((b) => b.lang === 'html' || b.lang === 'htm' || b.lang === '').map((b) => b.code).join('\n');
+  const css = blocks.filter((b) => b.lang === 'css').map((b) => b.code).join('\n');
+  const js = blocks.filter((b) => b.lang === 'js' || b.lang === 'javascript').map((b) => b.code).join('\n');
+  if (!html && !css && !js) return null;
+  if (html && /<html|<!doctype/i.test(html)) return html;
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body>${html}<scr` + `ipt>${js}</scr` + `ipt></body></html>`;
+}
+
+function openPreview(code, title) {
+  const box = el('div');
+  const start = code || '<!doctype html><html dir="rtl" lang="ar"><body style="font-family:system-ui;padding:24px"><h1>اكتب كود هنا</h1><p>أي HTML/CSS/JS هيشتغل في المعاينة.</p></body></html>';
+  const frame = el('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+  frame.className = 'preview-frame';
+  frame.srcdoc = start;
+
+  const bar = el('div', 'row wrap');
+  bar.style.marginBottom = '10px';
+  const run = el('button', 'btn sm primary', 'شغّل');
+  const openTab = el('button', 'btn sm', 'افتح في تاب');
+  const copy = el('button', 'btn sm', 'انسخ');
+  bar.append(run, openTab, copy);
+  box.appendChild(bar);
+
+  const ta = el('textarea', 'input code-editor');
+  ta.value = start;
+  ta.dir = 'ltr';
+  ta.spellcheck = false;
+  box.appendChild(ta);
+  box.appendChild(frame);
+
+  const note = el('div', 'hintline');
+  note.textContent = 'المعاينة بتشتغل في إطار معزول (sandbox): تشتغل فيها HTML وCSS وJS العادي. مفيش وصول لملفات الجهاز، ولا npm/build، ولا تطبيقات native — أي حاجة محتاجة build أو محرك أصلي مش هتشتغل هنا.';
+  box.appendChild(note);
+
+  run.onclick = () => { frame.srcdoc = ta.value; };
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(ta.value); toast('اتنسخ'); } catch { toast('مش قادر أنسخ', 'err'); } };
+  openTab.onclick = () => {
+    const url = URL.createObjectURL(new Blob([ta.value], { type: 'text/html' }));
+    window.open(url, '_blank', 'noopener');
+  };
+  openSheet(title || 'معاينة', box);
+}
+
+function lastCode() {
+  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+    const c = codeFrom(state.messages[i]);
+    if (c) return c;
+  }
+  return null;
+}
+
+/* ----- operator writes a reply as a member ----- */
+function openOperatorReply(mid) {
+  const m = memberById(mid);
+  if (!m) return;
+  const box = el('div');
+  box.appendChild(el('div', 'hintline', `الأوبريتور بيكتب رد باسم ${esc(m.name)}. الرد بيظهر في الغرفة منسوب له ومعلّم إنه بصلاحية المشرف.`));
+  const ta = el('textarea', 'input');
+  ta.placeholder = 'اكتب الرد…';
+  ta.style.marginTop = '10px';
+  box.appendChild(ta);
+  const go = el('button', 'btn primary block', 'انشر الرد');
+  go.style.marginTop = '10px';
+  go.onclick = () => {
+    const text = ta.value.trim();
+    if (!text) return;
+    addMessage({ role: 'member', memberId: m.id, name: m.name, text, status: 'done', byOperator: true });
+    pushNotice('الأوبريتور رد بدلًا عن ' + m.name, 'الرد ظاهر في المحادثة باسمه.', null);
+    save();
+    renderAll();
+    closeSheet();
+    scrollToBottom();
+  };
+  box.appendChild(go);
+  openSheet('رد بدلًا عن العضو', box);
 }
 
 /* ----- reply picker ----- */

@@ -61,6 +61,13 @@ function mk(o) {
     task: '',
     muted: !!o.muted,
     role: o.role || 'member',
+    perm: Object.assign({
+      autoReply: true,
+      replyToMembers: true,
+      moderatable: true,
+      length: 'short',
+      creativity: 'balanced'
+    }, o.perm || {}),
     createdAt: Date.now()
   };
 }
@@ -82,6 +89,9 @@ function load() {
     s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', anthropic: '' }, s.keys || {});
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
+    for (const m of s.members) {
+      m.perm = Object.assign({ autoReply: true, replyToMembers: true, moderatable: true, length: 'short', creativity: 'balanced' }, m.perm || {});
+    }
     s.messages = Array.isArray(s.messages) ? s.messages : [];
     // any message left "streaming" from a previous session is dead
     for (const m of s.messages) {
