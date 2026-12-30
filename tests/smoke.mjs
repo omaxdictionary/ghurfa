@@ -140,7 +140,7 @@ const swReg = await page.evaluate(async () => {
 });
 log('sw', swReg);
 const checks = await page.evaluate(async () => {
-  const urls = ['manifest.webmanifest', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/fonts/plex-ar-400-arabic.woff2', 'js/app.js'];
+  const urls = ['manifest.json', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/fonts/plex-ar-400-arabic.woff2', 'js/app.js'];
   const res = {};
   for (const u of urls) res[u] = (await fetch(u)).status;
   return res;

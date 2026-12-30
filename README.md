@@ -12,7 +12,7 @@ python3 -m http.server 8123
 # then open http://127.0.0.1:8123/
 ```
 
-مفيش build ولا dependencies. الملفات static: `index.html`, `app.css`, `js/`, `assets/`, `sw.js`, `manifest.webmanifest`.
+مفيش build ولا dependencies. الملفات static: `index.html`, `app.css`, `js/`, `assets/`, `sw.js`, `manifest.json`.
 
 ## المفاتيح
 

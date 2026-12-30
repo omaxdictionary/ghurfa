@@ -15,7 +15,7 @@ const SHELL = [
   './js/app.js',
   './js/store.js',
   './js/providers.js',
-  './manifest.webmanifest',
+  './manifest.json',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/maskable-512.png',
