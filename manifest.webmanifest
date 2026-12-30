@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "الغرفة — جروب الموديلات",
+  "short_name": "الغرفة",
+  "description": "جروب محادثة فيه موديلات الذكاء الاصطناعي كأعضاء. مفاتيحك محفوظة على جهازك.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./?src=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#0A0B0D",
+  "theme_color": "#0A0B0D",
+  "categories": ["productivity", "social"],
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "الأعضاء", "url": "./?go=members", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>الغرفة</title>
+<meta name="description" content="جروب فيه الموديلات كأعضاء. مفاتيحك على جهازك بس." />
+<meta name="theme-color" content="#0A0B0D" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32" />
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="الغرفة" />
+<meta name="mobile-web-app-capable" content="yes" />
+<link rel="stylesheet" href="assets/fonts.css" />
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span>
+      </div>
+      <div class="brand-text">
+        <h1 id="roomName">الغرفة</h1>
+        <p id="roomSub">…</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnMembers" aria-label="الأعضاء" title="الأعضاء"></button>
+      <button class="icon-btn" id="btnSettings" aria-label="الإعدادات" title="الإعدادات"></button>
+    </div>
+  </header>
+
+  <div class="strip" id="memberStrip"></div>
+
+  <main class="messages" id="messages" aria-live="polite"></main>
+
+  <div class="jump" id="jumpBtn" hidden></div>
+
+  <footer class="composer" id="composer">
+    <div class="target-row" id="targetRow"></div>
+    <div class="input-wrap">
+      <textarea id="input" rows="1" placeholder="اكتب في الغرفة…" enterkeyhint="send" autocomplete="off"></textarea>
+      <button class="send" id="btnSend" aria-label="إرسال"></button>
+    </div>
+  </footer>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden>
+  <div class="sheet-head">
+    <div class="grab"></div>
+    <div class="sheet-title-row">
+      <h2 id="sheetTitle"></h2>
+      <button class="icon-btn ghost" id="sheetClose" aria-label="إغلاق"></button>
+    </div>
+  </div>
+  <div class="sheet-body" id="sheetBody"></div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

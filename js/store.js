@@ -1,0 +1,152 @@
+// ===== الغرفة: state + storage (everything stays on this device) =====
+const KEY = 'ghurfa.state.v1';
+
+export const COLORS = [
+  '#5B8DEF', '#2FBF87', '#E2AB50', '#B98CF0',
+  '#F2765A', '#3FBFD0', '#D8739E', '#8FA85B'
+];
+
+export const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'anthropic'];
+
+export const DEFAULT_MODELS = {
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
+  openrouter: [
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'deepseek/deepseek-chat-v3-0324:free',
+    'google/gemma-3-27b-it:free',
+    'qwen/qwen-2.5-72b-instruct:free'
+  ],
+  anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5']
+};
+
+let uid = 0;
+export function id(prefix = 'm') {
+  uid += 1;
+  return prefix + '-' + Date.now().toString(36) + '-' + uid.toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function seed() {
+  const now = Date.now();
+  return {
+    version: 1,
+    createdAt: now,
+    owner: { name: 'عمر' },
+    theme: 'dark',
+    keys: { gemini: '', groq: '', openrouter: '', anthropic: '' },
+    supervision: { on: false, memberId: null },
+    members: [
+      mk({ name: 'جيميناي', provider: 'gemini', model: 'gemini-2.5-flash', color: '#5B8DEF',
+        persona: 'عينك على التفاصيل، بتحب تنظم الأفكار وتختصر.' }),
+      mk({ name: 'لاما', provider: 'groq', model: 'llama-3.3-70b-versatile', color: '#E2AB50',
+        persona: 'سريع وخفيف، بيرد على طول وبالفكرة الأساسية.' }),
+      mk({ name: 'ديب سيك', provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', color: '#B98CF0',
+        persona: 'بتحب تسأل سؤال زيادة قبل ما تجاوب، وتحب الحلول العملية.' }),
+      mk({ name: 'إنستنكت', provider: 'gemini', model: 'gemini-2.5-flash', color: '#2FBF87',
+        role: 'moderator', muted: true,
+        persona: 'أنت مشرف الغرفة. بتراجع الكلام وبتنظّم الجو، وبتتصرف كأدمن لما صاحب الغرفة يطلب منك.' })
+    ],
+    messages: []
+  };
+}
+
+function mk(o) {
+  return {
+    id: id('mem'),
+    name: o.name,
+    provider: o.provider,
+    model: o.model,
+    color: o.color,
+    persona: o.persona || '',
+    task: '',
+    muted: !!o.muted,
+    role: o.role || 'member',
+    createdAt: Date.now()
+  };
+}
+
+export function makeMember(o) { return mk(o); }
+
+export let state = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) {
+      const fresh = seed();
+      try { localStorage.setItem(KEY, JSON.stringify(fresh)); } catch {}
+      return fresh;
+    }
+    const s = JSON.parse(raw);
+    if (!s || !Array.isArray(s.members)) return seed();
+    s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', anthropic: '' }, s.keys || {});
+    s.owner = s.owner || { name: 'عمر' };
+    s.supervision = s.supervision || { on: false, memberId: null };
+    s.messages = Array.isArray(s.messages) ? s.messages : [];
+    // any message left "streaming" from a previous session is dead
+    for (const m of s.messages) {
+      if (m.status === 'streaming' || m.status === 'pending') { m.status = 'error'; m.error = m.error || 'اتقطع قبل ما يخلص.'; }
+    }
+    return s;
+  } catch {
+    return seed();
+  }
+}
+
+let t = null;
+export function save(now = false) {
+  if (state.messages.length > 300) state.messages = state.messages.slice(-300);
+  const write = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { console.warn('save failed', e); }
+  };
+  if (now) { clearTimeout(t); write(); return; }
+  clearTimeout(t);
+  t = setTimeout(write, 120);
+}
+
+export function resetAll() {
+  localStorage.removeItem(KEY);
+  state = seed();
+  save(true);
+  return state;
+}
+
+export function memberById(mid) {
+  return state.members.find((m) => m.id === mid) || null;
+}
+
+export function hasKey(provider) {
+  return !!(state.keys && state.keys[provider] && state.keys[provider].trim());
+}
+
+export function addMessage(m) {
+  const msg = Object.assign({
+    id: id('msg'),
+    ts: Date.now(),
+    role: 'user',
+    status: 'done'
+  }, m);
+  state.messages.push(msg);
+  save();
+  return msg;
+}
+
+export function findMessage(mid) {
+  return state.messages.find((m) => m.id === mid) || null;
+}
+
+export function formatTime(ts) {
+  return new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function formatDay(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOf(today) - startOf(d)) / 86400000);
+  if (diff === 0) return 'النهاردة';
+  if (diff === 1) return 'إمبارح';
+  const f = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
+  return diff < 7 ? f.format(d) : new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+}
