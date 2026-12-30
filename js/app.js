@@ -52,6 +52,7 @@ const dom = {
 };
 
 let activeTarget = 'all';
+let mentions = [];
 let streaming = null; // {controller, messageId}
 let installPrompt = null;
 let openSheetClose = null;
@@ -512,6 +513,22 @@ function setSendState() {
 function renderTargetRow() {
   dom.targetRow.innerHTML = '';
   if (!state.members.length) return;
+  if (mentions.length) {
+    for (const id of mentions) {
+      const m = memberById(id);
+      if (!m) continue;
+      const c = el('button', 'tchip sel');
+      c.style.setProperty('--c', m.color);
+      c.append(avatar(m), el('span', null, '@' + m.name), el('span', 'x', '×'));
+      c.title = 'شيل المنشن';
+      c.onclick = () => { mentions = mentions.filter((x) => x !== id); renderTargetRow(); };
+      dom.targetRow.appendChild(c);
+    }
+    const clr = el('button', 'tchip', 'الكل');
+    clr.onclick = () => { mentions = []; renderTargetRow(); };
+    dom.targetRow.appendChild(clr);
+    return;
+  }
   const all = el('button', 'tchip' + (activeTarget === 'all' ? ' sel' : ''), 'الكل');
   all.style.setProperty('--c', 'var(--accent)');
   all.onclick = () => { activeTarget = 'all'; renderTargetRow(); };
@@ -545,7 +562,20 @@ async function sendUser() {
   renderMessages();
   scrollToBottom();
 
-  let targets = targetsForRound();
+  const inText = state.members.filter((m) => text.includes('@' + m.name)).map((m) => m.id);
+  const picked = [...new Set([...mentions, ...inText])];
+  let targets;
+  if (picked.length) {
+    const chosen = state.members.filter((m) => picked.includes(m.id));
+    targets = chosen.filter((m) => !m.muted);
+    const blocked = chosen.filter((m) => m.muted);
+    if (blocked.length) toast(`${blocked.map((m) => m.name).join('، ')} مكتوم — مش هيرد`, 'err');
+  } else {
+    targets = targetsForRound();
+  }
+  mentions = [];
+  renderTargetRow();
+  if (!targets.length && picked.length) return;
   if (activeTarget !== 'all' && !targets.length) {
     const m = memberById(activeTarget);
     if (m && m.muted) toast(`${m.name} مكتوم — فكّه من الأعضاء الأول`);
@@ -575,6 +605,73 @@ async function askModeratorReview() {
   renderAll();
 }
 
+/* ---------- @ mention picker ---------- */
+let popEl = null;
+function closeMentionPicker() {
+  if (popEl) { popEl.remove(); popEl = null; }
+}
+
+function openMentionPicker() {
+  if (popEl) { closeMentionPicker(); return; }
+  popEl = el('div', 'mention-pop');
+  const search = el('input', 'mention-search');
+  search.placeholder = 'دوّر على عضو أو موديل…';
+  search.autocomplete = 'off';
+  popEl.appendChild(search);
+  const list = el('div');
+  popEl.appendChild(list);
+
+  const paint = (q = '') => {
+    list.innerHTML = '';
+    const needle = q.trim().toLowerCase();
+    const items = state.members.filter((m) => !needle
+      || m.name.toLowerCase().includes(needle)
+      || String(m.model).toLowerCase().includes(needle)
+      || modelLabel(m.provider, m.model).toLowerCase().includes(needle));
+    if (!items.length) {
+      list.appendChild(el('div', 'mention-empty', 'مفيش عضو بالاسم ده'));
+      return;
+    }
+    for (const m of items) {
+      const row = el('div', 'mention-row' + (mentions.includes(m.id) ? ' on' : ''));
+      row.style.setProperty('--c', m.color);
+      const pick = el('button', 'mention-pick');
+      pick.style.cssText = 'display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:start';
+      pick.appendChild(avatar(m));
+      const txt = el('div', 'grow');
+      txt.innerHTML = `<div class="nm">${esc(m.name)}${m.muted ? ' <span class="badge mut">مكتوم</span>' : ''}</div>
+        <div class="sub">${esc(m.model)} · ${esc(PROVIDERS[m.provider]?.short || m.provider)}</div>`;
+      pick.appendChild(txt);
+      if (mentions.includes(m.id)) pick.appendChild(el('span', 'tick', '✓'));
+      pick.onclick = () => {
+        mentions = mentions.includes(m.id) ? mentions.filter((x) => x !== m.id) : [...mentions, m.id];
+        renderTargetRow();
+        paint(search.value);
+        dom.input.focus();
+      };
+      row.appendChild(pick);
+      const dm = el('button', 'dm', 'اكتب له');
+      dm.onclick = () => {
+        mentions = [m.id];
+        renderTargetRow();
+        closeMentionPicker();
+        dom.input.focus();
+      };
+      row.appendChild(dm);
+      list.appendChild(row);
+    }
+  };
+  paint();
+  search.oninput = () => paint(search.value);
+
+  const done = el('button', 'btn sm block', 'خلاص');
+  done.style.marginTop = '8px';
+  done.onclick = () => { closeMentionPicker(); dom.input.focus(); };
+  popEl.appendChild(done);
+  $('#composer').appendChild(popEl);
+  setTimeout(() => search.focus({ preventScroll: true }), 40);
+}
+
 /* ---------- boot ---------- */
 function renderAll() {
   renderHeader();
@@ -595,9 +692,19 @@ function wire() {
   dom.send.innerHTML = ICON.send;
   dom.send.onclick = () => {
     if (streaming) { streaming.controller.abort(); return; }
+    closeMentionPicker();
     sendUser();
   };
-  dom.input.addEventListener('input', () => { autoGrow(); setSendState(); });
+  dom.input.addEventListener('input', () => {
+    autoGrow();
+    setSendState();
+    const v = dom.input.value;
+    if (/@$/.test(v) && !popEl) {
+      dom.input.value = v.slice(0, -1);
+      autoGrow();
+      openMentionPicker();
+    }
+  });
   dom.input.addEventListener('keydown', (e) => {
     const coarse = matchMedia('(pointer: coarse)').matches;
     if (e.key === 'Enter' && !e.shiftKey && !coarse) { e.preventDefault(); sendUser(); }
@@ -609,7 +716,7 @@ function wire() {
   dom.jump.textContent = 'آخر الرسايل ↓';
   $('#sheetClose').onclick = closeSheet;
   dom.scrim.onclick = closeSheet;
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSheet(); closeMentionPicker(); } });
 }
 
 window.addEventListener('beforeinstallprompt', (e) => {
