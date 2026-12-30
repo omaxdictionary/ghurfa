@@ -47,6 +47,7 @@ await p.type('#input','يلا نبدأ');
 await p.click('#btnSend');
 await new Promise(r=>setTimeout(r,9000));
 const out = await p.evaluate(()=>({
+  subs:[...document.querySelectorAll('.modelsub')].map(x=>x.textContent.trim()),
   msgs:[...document.querySelectorAll('.msg')].map(x=>({n:x.querySelector('.name')?.textContent,t:x.querySelector('.text')?.textContent.slice(0,80)})),
   notices:[...document.querySelectorAll('.notice')].map(x=>x.textContent.replace(/\s+/g,' ').slice(0,90)),
   models: JSON.parse(localStorage.getItem('ghurfa.state.v1')).members.map(m=>[m.name,m.model])

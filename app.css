@@ -553,10 +553,13 @@ html[dir="ltr"] .switch.on::after { transform: translateX(18px); }
 }
 @media (min-width: 720px) { .preview-frame { height: 420px; } }
 
-/* model tag in a message header */
-.msg .tag.model {
-  background: color-mix(in srgb, var(--c, var(--accent)) 16%, transparent);
-  color: var(--text-2);
-  font-weight: 500;
-  white-space: nowrap; font-size: 9.5px; letter-spacing: .1px;
+/* the model that actually answered */
+.modelsub {
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin: -3px 0 5px;
+  letter-spacing: .1px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: right;
+  opacity: .85;
 }

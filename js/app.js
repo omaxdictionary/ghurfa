@@ -143,12 +143,15 @@ function msgNode(m) {
   if (member && member.role === 'moderator') head.appendChild(el('span', 'tag', 'مشرف'));
   if (member && member.muted) head.appendChild(el('span', 'tag', 'مكتوم'));
   if (m.byOperator) head.appendChild(el('span', 'tag', 'بصلاحية المشرف'));
-  if (member && m.model) {
-    const t = el('span', 'tag model', esc(modelLabel(member.provider, m.model)));
-    head.appendChild(t);
-  }
+
   head.appendChild(el('span', 'time', formatTime(m.ts)));
   body.appendChild(head);
+
+  if (member && m.model) {
+    const sub = el('div', 'modelsub', esc(`${m.model} · ${PROVIDERS[member.provider]?.short || member.provider}`));
+    sub.setAttribute('dir', 'ltr');
+    body.appendChild(sub);
+  }
 
   if (m.replyTo) {
     const q = findMessage(m.replyTo);
