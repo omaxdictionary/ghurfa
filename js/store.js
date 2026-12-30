@@ -9,15 +9,15 @@ export const COLORS = [
 export const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'anthropic'];
 
 export const DEFAULT_MODELS = {
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  gemini: ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
   groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
   openrouter: [
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'deepseek/deepseek-chat-v3-0324:free',
-    'google/gemma-3-27b-it:free',
-    'qwen/qwen-2.5-72b-instruct:free'
+    'google/gemma-4-31b-it:free',
+    'z-ai/glm-5.3:free',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'recursive/flint-v1.1:free'
   ],
-  anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5']
+  anthropic: ['claude-sonnet-5-6', 'claude-haiku-5-5']
 };
 
 let uid = 0;
@@ -40,7 +40,7 @@ function seed() {
         persona: 'عينك على التفاصيل، بتحب تنظم الأفكار وتختصر.' }),
       mk({ name: 'لاما', provider: 'groq', model: 'llama-3.3-70b-versatile', color: '#E2AB50',
         persona: 'سريع وخفيف، بيرد على طول وبالفكرة الأساسية.' }),
-      mk({ name: 'ديب سيك', provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', color: '#B98CF0',
+      mk({ name: 'جيما', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', color: '#B98CF0',
         persona: 'بتحب تسأل سؤال زيادة قبل ما تجاوب، وتحب الحلول العملية.' }),
       mk({ name: 'إنستنكت', provider: 'gemini', model: 'gemini-2.5-flash', color: '#2FBF87',
         role: 'moderator', muted: true,

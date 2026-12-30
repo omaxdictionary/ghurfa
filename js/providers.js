@@ -20,6 +20,7 @@ async function explain(res) {
     detail = j?.error?.message || j?.message || j?.error || '';
   } catch { detail = body.slice(0, 160); }
   if (res.status === 401 || res.status === 403) return ERR.auth + (detail ? ` (${detail})` : '');
+  if (/api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail)) return ERR.auth + (detail ? ` (${detail})` : '');
   if (res.status === 402) return ERR.quota;
   if (res.status === 404) return ERR.notfound;
   if (res.status === 429) return ERR.rate;
@@ -67,6 +68,12 @@ export const PROVIDERS = {
     keyHint: 'المفتاح بيبدأ بـ AIza',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyPlaceholder: 'AIza…',
+    async testKey(key) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(key)}`);
+      if (!res.ok) return { ok: false, why: await explain(res) };
+      const j = await res.json();
+      return { ok: true, detail: `${(j.models || []).length ? 'المفتاح شغال' : 'المفتاح شغال'}` };
+    },
     async listModels(key) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
       if (!res.ok) throw new Error(await explain(res));
@@ -121,6 +128,13 @@ export const PROVIDERS = {
     keyHint: 'المفتاح بيبدأ بـ gsk_',
     keyUrl: 'https://console.groq.com/keys',
     keyPlaceholder: 'gsk_…',
+    async testKey(key) {
+      const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
+      if (!res.ok) return { ok: false, why: await explain(res) };
+      const j = await res.json();
+      const n = (j.data || []).filter((m) => !/whisper|tts|guard|distil/i.test(m.id)).length;
+      return { ok: true, detail: `المفتاح شغال — ${n} موديل متاح` };
+    },
     async listModels(key) {
       const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
       if (!res.ok) throw new Error(await explain(res));
@@ -159,6 +173,13 @@ export const PROVIDERS = {
     keyUrl: 'https://openrouter.ai/keys',
     keyPlaceholder: 'sk-or-v1-…',
     freeOnly: true,
+    async testKey(key) {
+      const res = await fetch('https://openrouter.ai/api/v1/auth/key', { headers: { Authorization: `Bearer ${key}` } });
+      if (!res.ok) return { ok: false, why: await explain(res) };
+      const j = await res.json();
+      const lim = j?.data?.limit;
+      return { ok: true, detail: lim === 0 ? 'المفتاح شغال — الرصيد صفر، الموديلات المجانية بس هي اللي هترد' : 'المفتاح شغال' };
+    },
     async listModels(key) {
       const res = await fetch('https://openrouter.ai/api/v1/models');
       if (!res.ok) throw new Error(await explain(res));
@@ -201,6 +222,12 @@ export const PROVIDERS = {
     keyUrl: 'https://console.anthropic.com/settings/keys',
     keyPlaceholder: 'sk-ant-…',
     needsKey: true,
+    async testKey(key) {
+      const res = await fetch('https://api.anthropic.com/v1/models?limit=1', { headers: apiHeaders(key) });
+      if (!res.ok) return { ok: false, why: await explain(res) };
+      const j = await res.json();
+      return { ok: true, detail: `المفتاح شغال — ${(j.data || []).length} موديل متاح` };
+    },
     async listModels(key) {
       const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key) });
       if (!res.ok) throw new Error(await explain(res));
@@ -251,6 +278,17 @@ function sortModels(list) {
     return 3;
   };
   return [...list].sort((a, b) => score(a) - score(b) || a.id.localeCompare(b.id));
+}
+
+export async function testKey(provider, key) {
+  const p = PROVIDERS[provider];
+  if (!p) return { ok: false, why: 'مزوّد غير معروف' };
+  if (!key) return { ok: false, why: 'مفيش مفتاح' };
+  try {
+    return await p.testKey(key);
+  } catch (e) {
+    return { ok: false, why: friendlyError(e) };
+  }
 }
 
 export async function listModels(provider, key) {

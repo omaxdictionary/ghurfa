@@ -3,7 +3,7 @@ import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
   hasKey, addMessage, findMessage, formatTime, formatDay, resetAll
 } from './store.js';
-import { PROVIDERS, listModels, streamReply, friendlyError } from './providers.js';
+import { PROVIDERS, listModels, streamReply, friendlyError, testKey } from './providers.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -1206,8 +1206,35 @@ function openSettings(focusProvider) {
       toast(state.keys[pid] ? `مفتاح ${p.short} اتحفظ` : 'اتشال');
       openSettings(pid);
     };
-    row.append(inp, saveBtn);
+    const testBtn = el('button', 'btn sm', 'اختبر');
+    const result = el('div', 'hintline');
+    result.style.display = 'none';
+    testBtn.onclick = async () => {
+      const k = inp.value.trim();
+      if (!k) { toast('حط المفتاح الأول', 'err'); return; }
+      testBtn.disabled = true;
+      testBtn.textContent = 'بيختبر…';
+      result.style.display = '';
+      result.style.color = 'var(--text-2)';
+      result.textContent = `بنسأل ${p.name} لو المفتاح شغال…`;
+      const r = await testKey(pid, k);
+      testBtn.disabled = false;
+      testBtn.textContent = 'اختبر';
+      if (r.ok) {
+        result.style.color = 'var(--accent-2)';
+        result.textContent = '✓ ' + (r.detail || 'المفتاح شغال');
+        state.keys[pid] = k;
+        save(true);
+        const badge = labelRow.querySelector('.badge');
+        if (badge) { badge.textContent = 'محفوظ'; badge.classList.remove('mut'); }
+      } else {
+        result.style.color = 'var(--danger)';
+        result.textContent = '✕ ' + (r.why || 'المفتاح مش شغال');
+      }
+    };
+    row.append(inp, saveBtn, testBtn);
     wrap.appendChild(row);
+    wrap.appendChild(result);
 
     const links = el('div', 'hintline');
     links.innerHTML = `${esc(p.keyHint)} · <a href="${p.keyUrl}" target="_blank" rel="noopener noreferrer">هات مفتاح</a>`;
