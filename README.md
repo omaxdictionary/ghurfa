@@ -56,6 +56,15 @@ python3 -m http.server 8123
 
 PWA: من Chrome/Edge فيه زر تثبيت في الإعدادات (أو من أيقونة التثبيت في شريط العنوان)، وعلى iOS من Safari: Share → Add to Home Screen. بتفتح standalone وبتشتغل من غير نت للواجهة.
 
+## النشر
+
+```bash
+rm -rf .firebase            # إجباري: كاش النشر بيقارن بالحجم، فتعديل بنفس الحجم بيتجاهل
+firebase deploy --only hosting --project ghurfa-50b35
+```
+
+كل نشر: زوّد رقم `VERSION` في `sw.js` عشان المتصفحات تسيب الكاش القديم.
+
 ## الاختبارات
 
 ```bash
