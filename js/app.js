@@ -3,7 +3,7 @@ import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
   hasKey, addMessage, findMessage, formatTime, formatDay, resetAll
 } from './store.js';
-import { PROVIDERS, listModels, streamReply, friendlyError, testKey } from './providers.js';
+import { PROVIDERS, listModels, streamReply, friendlyError, testKey, prettyModelName } from './providers.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -57,6 +57,12 @@ let installPrompt = null;
 let openSheetClose = null;
 
 /* ---------- small ui helpers ---------- */
+function modelLabel(provider, id) {
+  if (!id) return '';
+  const cached = (state.models[provider] || []).find((x) => x.id === id);
+  return cached ? (cached.label || prettyModelName(id)) : prettyModelName(id);
+}
+
 function initial(name) {
   const n = String(name || '?').trim();
   return n ? n[0] : '?';
@@ -137,6 +143,10 @@ function msgNode(m) {
   if (member && member.role === 'moderator') head.appendChild(el('span', 'tag', 'مشرف'));
   if (member && member.muted) head.appendChild(el('span', 'tag', 'مكتوم'));
   if (m.byOperator) head.appendChild(el('span', 'tag', 'بصلاحية المشرف'));
+  if (member && m.model) {
+    const t = el('span', 'tag model', esc(modelLabel(member.provider, m.model)));
+    head.appendChild(t);
+  }
   head.appendChild(el('span', 'time', formatTime(m.ts)));
   body.appendChild(head);
 
@@ -790,14 +800,14 @@ function openEditMember(mid) {
 
   const modelBtn = el('button', 'input');
   modelBtn.style.textAlign = 'start';
-  modelBtn.textContent = m.model;
+  modelBtn.textContent = modelLabel(m.provider, m.model);
   modelBtn.onclick = () => openModelPicker(m.provider, m.model, (model) => {
     m.model = model;
     save();
     openEditMember(m.id);
     toast('الموديل اتغير');
   });
-  box.appendChild(field('الموديل', modelBtn, 'دوس عشان تختار موديل تاني من حسابك.'));
+  box.appendChild(field('الموديل', modelBtn, `دوس عشان تختار من موديلات حسابك الحقيقية (${esc(PROVIDERS[m.provider]?.name || m.provider)}).`));
 
   const personaIn = el('textarea', 'input');
   personaIn.value = m.persona || '';
@@ -923,7 +933,7 @@ function openModelPicker(provider, current, onPick) {
     }
     for (const it of items) {
       const b = el('button', 'model-item' + (it.id === current ? ' sel' : '') + (it.free ? ' free' : ''));
-      const l = el('span', null, esc(it.label || it.id));
+      const l = el('span', null, esc(it.label || prettyModelName(it.id)));
       const r = el('span', 'mid', esc(it.id));
       b.append(l, r);
       b.onclick = () => { onPick(it.id); closeSheet(); };

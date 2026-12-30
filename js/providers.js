@@ -148,7 +148,7 @@ export const PROVIDERS = {
       const out = (j.data || [])
         .map((m) => m.id)
         .filter((m) => !/whisper|tts|guard|distil|moderation|embed/i.test(m))
-        .map((m) => ({ id: m, label: m }));
+        .map((m) => ({ id: m, label: prettyModelName(m) }));
       return sortModels(out);
     },
     async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048 }) {
@@ -274,6 +274,20 @@ function apiHeaders(key) {
     'anthropic-version': '2023-06-01',
     'anthropic-dangerous-direct-browser-access': 'true'
   };
+}
+
+export function prettyModelName(id) {
+  const raw = String(id).replace(/:free$/, '');
+  const tail = raw.includes('/') ? raw.split('/').pop() : raw;
+  return tail
+    .replace(/[-_]/g, ' ')
+    .replace(/\bgpt\b/gi, 'GPT')
+    .replace(/\boss\b/gi, 'OSS')
+    .replace(/\bvl\b/gi, 'VL')
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase())
+    .replace(/\b(\d+)b\b/gi, '$1B')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function sortModels(list) {
