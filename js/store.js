@@ -34,6 +34,7 @@ function seed() {
     owner: { name: 'عمر' },
     theme: 'dark',
     keys: { gemini: '', groq: '', openrouter: '', anthropic: '' },
+    spares: { gemini: [], groq: [], openrouter: [], anthropic: [] },
     models: {},
     verified: {},
     supervision: { on: false, memberId: null },
@@ -92,6 +93,7 @@ function load() {
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
     s.models = s.models || {};
+    s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], anthropic: [] }, s.spares || {});
     s.verified = s.verified || {};
     for (const m of s.members) {
       m.perm = Object.assign({ autoReply: true, replyToMembers: true, moderatable: true, length: 'short', creativity: 'balanced' }, m.perm || {});
@@ -132,6 +134,12 @@ export function memberById(mid) {
 
 export function hasKey(provider) {
   return !!(state.keys && state.keys[provider] && state.keys[provider].trim());
+}
+
+export function keysFor(provider) {
+  const primary = (state.keys && state.keys[provider] || '').trim();
+  const spares = ((state.spares && state.spares[provider]) || []).map((k) => String(k).trim()).filter(Boolean);
+  return [...new Set([primary, ...spares].filter(Boolean))];
 }
 
 export function addMessage(m) {

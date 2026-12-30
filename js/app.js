@@ -1,7 +1,7 @@
 // ===== الغرفة: UI + chat engine =====
 import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
-  hasKey, addMessage, findMessage, formatTime, formatDay, resetAll
+  hasKey, keysFor, addMessage, findMessage, formatTime, formatDay, resetAll
 } from './store.js';
 import { PROVIDERS, listModels, streamReply, friendlyError, testKey, prettyModelName } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
@@ -383,7 +383,7 @@ async function ensureModel(member) {
   } catch { /* offline: keep what we have and let the request speak */ }
 }
 
-async function attemptReply(member, model, ctx) {
+async function attemptReply(member, model, ctx, key) {
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
     text: '', status: 'streaming', replyTo: ctx.replyTo || null
@@ -395,7 +395,7 @@ async function attemptReply(member, model, ctx) {
   let text = '';
   try {
     for await (const chunk of streamReply({
-      provider: member.provider, key: (state.keys[member.provider] || '').trim(), model,
+      provider: member.provider, key, model,
       system: systemFor(member), messages: ctx.messages, signal: controller.signal,
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
       maxTokens: MAXTOK[member.perm?.length] ?? 2048
@@ -457,9 +457,18 @@ async function respond(member, opts = {}) {
     }
   }
 
+  const keys = keysFor(member.provider);
+  let keyIdx = 0;
   let model = member.model;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo });
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo }, keys[keyIdx % keys.length]);
+    if (!res.ok && (res.status === 429 || /مزنوقة/.test(res.error || '')) && keys.length > 1 && keyIdx < keys.length - 1) {
+      const i = state.messages.findIndex((m) => m.id === res.msgId);
+      if (i >= 0) state.messages.splice(i, 1);
+      keyIdx += 1;
+      attempt -= 1;
+      continue;
+    }
     if (res.ok) return true;
     const next = await modelFallback(member, res, attempt);
     if (!next || next === model) return true;
@@ -938,6 +947,11 @@ function openEditMember(mid) {
   modelBtn.style.textAlign = 'start';
   modelBtn.textContent = modelLabel(m.provider, m.model);
   modelBtn.onclick = () => openModelPicker(m.provider, m.model, (model) => {
+    const dup = state.members.find((x) => x.id !== m.id && x.provider === m.provider && x.model === model);
+    if (dup) {
+      toast(`${model} مستخدم بالفعل عند ${dup.name}`, 'err');
+      return;
+    }
     m.model = model;
     save();
     openEditMember(m.id);
@@ -1198,6 +1212,13 @@ function openAddMember() {
   const addBtn = el('button', 'btn primary block', ICON.plus + ' ضيفه للغرفة');
   addBtn.onclick = () => {
     if (!draft.provider || !draft.model) { toast('اختار الموديل الأول', 'err'); return; }
+    const dup = state.members.find((m) => m.provider === draft.provider && m.model === draft.model);
+    if (dup) {
+      toast(`${draft.model} موجود بالفعل عند ${dup.name}`, 'err');
+      closeSheet();
+      setTimeout(() => openEditMember(dup.id), 220);
+      return;
+    }
     const m = makeMember({
       name: draft.name.trim() || suggestName(draft.model, PROVIDERS[draft.provider]),
       provider: draft.provider, model: draft.model, color: draft.color,
@@ -1404,7 +1425,8 @@ function openSettings(focusProvider) {
     labelRow.style.marginBottom = '6px';
     const has = hasKey(pid);
     const ok = !!state.verified[pid];
-    const label = ok ? 'متحقق ✓' : (has ? 'محفوظ — مش متحقق' : 'فاضي');
+    const spareCount = (state.spares[pid] || []).length;
+    const label = (ok ? 'متحقق ✓' : (has ? 'محفوظ — مش متحقق' : 'فاضي')) + (spareCount ? ` · +${spareCount}` : '');
     labelRow.innerHTML = `<label style="font-size:12.5px;color:var(--text-2)">${esc(p.name)}</label>
       <span class="badge ${ok ? '' : 'mut'}">${label}</span>`;
     wrap.appendChild(labelRow);
@@ -1460,6 +1482,46 @@ function openSettings(focusProvider) {
     row.append(inp, saveBtn, testBtn);
     wrap.appendChild(row);
     wrap.appendChild(result);
+
+    // spare keys: same member, extra quota
+    const spares = state.spares[pid] || [];
+    const spareBox = el('div');
+    spareBox.style.marginTop = '8px';
+    if (spares.length) {
+      for (let i = 0; i < spares.length; i += 1) {
+        const sr = el('div', 'row between');
+        sr.style.marginBottom = '4px';
+        const k = spares[i];
+        sr.appendChild(el('span', 'hintline', '••••' + esc(String(k).slice(-4))));
+        const rm = el('button', 'btn sm', 'شيل');
+        rm.onclick = () => {
+          state.spares[pid] = spares.filter((_, j) => j !== i);
+          save(true);
+          openSettings(pid);
+        };
+        sr.appendChild(rm);
+        spareBox.appendChild(sr);
+      }
+    }
+    const addRow = el('div', 'row');
+    addRow.style.marginTop = '4px';
+    const addInp = el('input', 'input');
+    addInp.type = 'password';
+    addInp.dir = 'ltr';
+    addInp.placeholder = 'مفتاح إضافي (سبير)';
+    const addBtn = el('button', 'btn sm', 'ضيف');
+    addBtn.onclick = () => {
+      const v = addInp.value.trim();
+      if (!v) return;
+      state.spares[pid] = [...(state.spares[pid] || []), v];
+      save(true);
+      toast('المفتاح الإضافي اتحفظ');
+      openSettings(pid);
+    };
+    addRow.append(addInp, addBtn);
+    spareBox.appendChild(addRow);
+    spareBox.appendChild(el('div', 'hintline', 'المفاتيح الإضافية بتتناوب مع الأساسي لنفس العضو، مش بتعمل عضو جديد.'));
+    wrap.appendChild(spareBox);
 
     const links = el('div', 'hintline');
     links.innerHTML = `${esc(p.keyHint)} · <a href="${p.keyUrl}" target="_blank" rel="noopener noreferrer">هات مفتاح</a>`;
