@@ -769,3 +769,27 @@ html[data-theme="light"] .msg.brand-alibabacloud { --brand: #B34A00; }
 .memadd { align-self: flex-start; }
 .memprev { margin: 0; padding: 11px 12px; border: 1px dashed var(--line-2); border-radius: var(--r-md); background: var(--surface-2); font-size: 11.5px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
 .memclear { margin-top: 8px; }
+
+/* ===== attachments ===== */
+.plus { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2); transition: background var(--dur) var(--ease), transform var(--dur) var(--ease); }
+.plus:active { transform: scale(.94); }
+.plus svg { width: 19px; height: 19px; }
+.attachbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 2px 0 8px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line); }
+.attachbar[hidden] { display: none; }
+.abthumb { width: 42px; height: 42px; border-radius: 9px; object-fit: cover; flex: 0 0 auto; background: var(--surface-3); }
+.abico { width: 42px; height: 42px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); flex: 0 0 auto; }
+.abico svg { width: 18px; height: 18px; }
+.abtxt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.abtxt b { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.abtxt span { font-size: 11px; color: var(--text-3); }
+.attrow { display: flex; align-items: center; gap: 12px; text-align: start; justify-content: flex-start; margin-bottom: 8px; padding: 12px 14px; }
+.attrow-ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); flex: 0 0 auto; }
+.attrow-ic svg { width: 17px; height: 17px; }
+.attrow-t { display: flex; flex-direction: column; gap: 2px; }
+.attrow-t b { font-size: 13.5px; font-weight: 600; }
+.attrow-t em { font-style: normal; font-size: 11.5px; color: var(--text-3); }
+.msgimg { max-width: 240px; border-radius: var(--r-md); overflow: hidden; margin-bottom: 6px; background: var(--surface-3); }
+.msgimg img { display: block; width: 100%; height: auto; }
+.filechip { display: flex; align-items: center; gap: 7px; padding: 7px 10px; margin-bottom: 6px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; color: var(--text-2); }
+.filechip svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.filechip em { font-style: normal; color: var(--text-3); font-size: 11px; }

@@ -27,7 +27,9 @@ async function explain(res) {
     detail = j?.error?.message || j?.message || j?.error || '';
   } catch { detail = body.slice(0, 160); }
   const daily = /per day|per-day|RPD|daily|quota|exceeded your current quota/i.test(String(detail));
-  const kind = (res.status === 401 || res.status === 403) ? 'key'
+  const noVision = res.status === 400 && /image|vision|multimodal|media type|content type|does not support/i.test(String(detail));
+  const kind = noVision ? 'novision'
+    : (res.status === 401 || res.status === 403) ? 'key'
     : res.status === 402 ? 'quota'
     : res.status === 404 ? 'model'
     : res.status === 429 ? (daily ? 'quota' : 'rate')
@@ -91,9 +93,23 @@ async function* sse(res) {
   }
 }
 
-function oaiBody(model, system, messages, temperature = 0.85, maxTokens = 2048) {
+function oaiBody(model, system, messages, temperature = 0.85, maxTokens = 2048, image = null) {
   const msgs = system ? [{ role: 'system', content: system }] : [];
   for (const m of messages) msgs.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content });
+  if (image) {
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i].role !== 'user') continue;
+      const text = typeof msgs[i].content === 'string' ? msgs[i].content : '';
+      msgs[i] = {
+        role: 'user',
+        content: [
+          { type: 'text', text },
+          { type: 'image_url', image_url: { url: image.dataUrl } }
+        ]
+      };
+      break;
+    }
+  }
   return { model, messages: msgs, stream: true, temperature, max_tokens: maxTokens };
 }
 
@@ -122,7 +138,7 @@ export const PROVIDERS = {
         .map((m) => ({ id: m.name.replace(/^models\//, ''), label: (m.displayName || m.name).replace(/^models\//, '') }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image }) {
       const contents = [];
       for (const m of messages) {
         const role = m.role === 'assistant' ? 'model' : 'user';
@@ -131,6 +147,10 @@ export const PROVIDERS = {
         else contents.push({ role, parts: [{ text: m.content }] });
       }
       if (contents[0] && contents[0].role === 'model') contents.unshift({ role: 'user', parts: [{ text: 'ابدأ.' }] });
+      if (image && contents.length) {
+        const last = contents[contents.length - 1];
+        if (last.role === 'user') last.parts.push({ inline_data: { mime_type: 'image/jpeg', data: image.b64 } });
+      }
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -184,12 +204,12 @@ export const PROVIDERS = {
         .map((m) => ({ id: m, label: prettyModelName(m) }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
+        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens, image))
       });
       if (!res.ok) await throwFor(res);
       if (meta) meta.rate = readRate(res.headers);
@@ -229,7 +249,7 @@ export const PROVIDERS = {
         .map((m) => ({ id: m.id, label: (m.name || m.id).replace(/\s*\(free\)$/i, ''), free: true }));
       return out.sort((a, b) => a.label.localeCompare(b.label));
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal,
@@ -239,7 +259,7 @@ export const PROVIDERS = {
           'HTTP-Referer': location.origin,
           'X-Title': 'Ghurfa'
         },
-        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
+        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens, image))
       });
       if (!res.ok) await throwFor(res);
       if (meta) meta.rate = readRate(res.headers);
@@ -275,7 +295,7 @@ export const PROVIDERS = {
       const j = await res.json();
       return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
     },
-    async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta }) {
+    async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta, image }) {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         signal,
@@ -285,7 +305,17 @@ export const PROVIDERS = {
           max_tokens: maxTokens,
           system: system || undefined,
           stream: true,
-          messages: messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }))
+          messages: messages.map((m, i) => {
+            const last = i === messages.length - 1 && image && m.role !== 'assistant';
+            if (!last) return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content };
+            return {
+              role: 'user',
+              content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.b64 } },
+                { type: 'text', text: m.content }
+              ]
+            };
+          })
         })
       });
       if (!res.ok) await throwFor(res);
@@ -398,10 +428,10 @@ export async function listModels(provider, key) {
   return p.listModels(key);
 }
 
-export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta }) {
+export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta });
+  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image });
 }
 
 export function friendlyError(e) {

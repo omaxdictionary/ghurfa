@@ -6,6 +6,7 @@ import {
 } from './store.js';
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
+import { putBlob, getBlob, prepareImage, blobToDataUrl, readText, isTextFile, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from './files.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -32,6 +33,9 @@ const ICON = {
   reply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v3"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l8 8M16 16l2-2M19 19l2-2"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.7l1.2-2h7.2l1.2 2h1.7A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-6 6"/></svg>',
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 17.5a9 9 0 1 1 15.6 0"/><path d="M12 13.5l4.2-4.6"/><circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none"/></svg>',
@@ -61,8 +65,88 @@ let installPrompt = null;
 let typingSet = new Set();
 let typingOpen = false;
 let pendingReply = null;
+let pendingFile = null;
 let openSheetClose = null;
 
+
+
+/* ---------- attachments ---------- */
+function renderAttachBar() {
+  const bar = $('#attachBar');
+  bar.innerHTML = '';
+  if (!pendingFile) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const f = pendingFile;
+  if (f.kind === 'image') {
+    const img = el('img', 'abthumb');
+    img.src = URL.createObjectURL(f.blob);
+    bar.appendChild(img);
+  } else {
+    const ic = el('span', 'abico');
+    ic.innerHTML = ICON.file;
+    bar.appendChild(ic);
+  }
+  const txt = el('div', 'abtxt');
+  const kb = Math.max(1, Math.round((f.kind === 'image' ? f.blob.size : f.size) / 1024));
+  txt.innerHTML = `<b>${esc(f.name)}</b><span>${f.kind === 'image' ? `${f.w}×${f.h} · ${kb} كيلو` : `ملف نصي · ${kb} كيلو`}</span>`;
+  const x = el('button', 'icon-btn ghost rbclose');
+  x.innerHTML = ICON.close;
+  x.setAttribute('aria-label', 'شيل المرفق');
+  x.onclick = () => { pendingFile = null; renderAttachBar(); setSendState(); };
+  bar.append(txt, x);
+}
+
+function pickFile(kind) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  if (kind === 'camera') { inp.accept = 'image/*'; inp.setAttribute('capture', 'environment'); }
+  else if (kind === 'gallery') { inp.accept = 'image/*'; }
+  else { inp.accept = 'image/*,text/*,.txt,.md,.csv,.json,.js,.html,.css,.py,.yml,.yaml,.xml,.sql,.log'; }
+  inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (f) await takeFile(f);
+  };
+  inp.click();
+}
+
+async function takeFile(file) {
+  try {
+    if (String(file.type).startsWith('image/')) {
+      const prep = await prepareImage(file);
+      pendingFile = { kind: 'image', blob: prep.blob, w: prep.w, h: prep.h, name: file.name || 'صورة', size: prep.blob.size };
+    } else if (isTextFile(file)) {
+      const text = await readText(file);
+      pendingFile = { kind: 'text', text, name: file.name, size: file.size };
+    } else {
+      toast('مش قادر أقرا النوع ده. صور أو ملفات نصية بس.', 'err');
+      return;
+    }
+    renderAttachBar();
+    setSendState();
+  } catch (e) {
+    toast((e && e.message) || 'مش قادر أجهز الملف', 'err');
+  }
+}
+
+function openAttach() {
+  const box = el('div');
+  const rows = [
+    [ICON.camera, 'الكاميرا', 'صوّر دلوقتي', () => pickFile('camera')],
+    [ICON.image, 'معرض الصور', 'اختار صورة من جهازك', () => pickFile('gallery')],
+    [ICON.file, 'ملفات', 'ملف نصي أو مستند مقروء', () => pickFile('files')]
+  ];
+  for (const [ic, title, sub, fn] of rows) {
+    const b = el('button', 'btn block attrow');
+    b.innerHTML = `<span class="attrow-ic">${ic}</span><span class="attrow-t"><b>${esc(title)}</b><em>${esc(sub)}</em></span>`;
+    b.onclick = () => { closeSheet(); setTimeout(fn, 180); };
+    box.appendChild(b);
+  }
+  box.appendChild(el('div', 'uqnote', `الصورة بتتصغّر على جهازك (أطول ضلع 1400 بكسل) قبل ما تتبعت، وأقصى حجم 12 ميجا. الملفات النصية لحد 200 كيلو. مفيش حاجة بتترفع على سيرفر.`));
+  openSheet('إرفاق', box);
+}
 
 /* ---------- typing + reply bar ---------- */
 function renderTyping() {
@@ -249,6 +333,19 @@ function msgNode(m) {
     }
   }
 
+  if (m.file && m.file.kind === 'image' && m.file.id) {
+    const box = el('div', 'msgimg');
+    const img = el('img');
+    img.alt = m.file.name || 'صورة';
+    box.appendChild(img);
+    body.appendChild(box);
+    getBlob(m.file.id).then((b) => { if (b) img.src = URL.createObjectURL(b); }).catch(() => {});
+  } else if (m.file && m.file.kind === 'text') {
+    const chip = el('div', 'filechip');
+    chip.innerHTML = ICON.file + `<span>${esc(m.file.name)}</span><em>${Math.max(1, Math.round(m.file.size / 1024))} كيلو</em>`;
+    body.appendChild(chip);
+  }
+
   const text = el('div', 'text');
   if (m.status === 'fail') {
     text.appendChild(failNode(m));
@@ -259,6 +356,9 @@ function msgNode(m) {
     text.appendChild(dots);
   } else if (m.status === 'error') {
     text.textContent = m.error || 'حصل خطأ.';
+  } else if (m.file && m.file.kind === 'text') {
+    const cut = String(m.text || '').slice(0, 500);
+    text.innerHTML = markdownish(cut) + (String(m.text || '').length > 500 ? '<div class="uqnote">… باقي الملف واصل للعضو كامل.</div>' : '');
   } else {
     text.innerHTML = markdownish(m.text || '');
     if (m.status === 'streaming') text.appendChild(el('span', 'caret'));
@@ -492,7 +592,10 @@ function contextFor(member, beforeTs) {
   for (const m of rows) {
     const isSelf = m.memberId === member.id;
     const who = m.role === 'user' ? (state.owner.name || 'الأدمن') : (memberById(m.memberId)?.name || m.name || 'عضو');
-    const content = isSelf ? m.text : `${who}: ${m.text}`;
+    let body = m.text;
+    if (m.file && m.file.kind === 'image') body = `[صورة: ${m.file.name || 'صورة'}]` + (m.text && m.text !== '📷 صورة' ? ' ' + m.text : '');
+    else if (m.file && m.file.kind === 'text') body = `[ملف: ${m.file.name || 'ملف'}]\n` + String(m.text || '').slice(0, 4000);
+    const content = isSelf ? body : `${who}: ${body}`;
     const role = isSelf ? 'assistant' : 'user';
     const last = out[out.length - 1];
     if (last && last.role === role) last.content += '\n\n' + content;
@@ -560,6 +663,13 @@ function failCard(member, kind) {
       head: 'الموديل مش متاح',
       line: `الموديل ${member.model} مش موجود على حسابك.`,
       tail: 'افتح العضو واختار موديل تاني، أو خلّي حد يرد مكانه.'
+    };
+  }
+  if (kind === 'novision') {
+    return {
+      head: 'مش بيشوف صور',
+      line: 'الموديل ده مش بياخد صور — النص بس.',
+      tail: 'اكتب اللي في الصورة بكلامك، أو خلّي عضو تاني يرد عليها.'
     };
   }
   if (kind === 'key') {
@@ -697,6 +807,7 @@ async function attemptReply(member, model, ctx, key) {
       system: systemFor(member), messages: ctx.messages, signal: controller.signal,
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
       maxTokens: MAXTOK[member.perm?.length] ?? 2048,
+      image: ctx.image || null,
       meta
     })) {
       bump(20000);
@@ -771,11 +882,23 @@ async function respond(member, opts = {}) {
     }
   }
 
+  let image = null;
+  const recent = state.messages.slice(-4).reverse().find((m) => m.role === 'user' && m.file && m.file.kind === 'image' && m.file.id);
+  if (recent) {
+    try {
+      const b = await getBlob(recent.file.id);
+      if (b) {
+        const dataUrl = await blobToDataUrl(b);
+        image = { dataUrl, b64: String(dataUrl).split(',')[1] || '' };
+      }
+    } catch { image = null; }
+  }
+
   const keys = keysFor(member.provider);
   let keyIdx = 0;
   let model = member.model;
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo }, keys[keyIdx % keys.length]);
+    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo, image }, keys[keyIdx % keys.length]);
     if (!res.ok && (res.status === 429 || res.kind === 'key' || /مزنوقة/.test(res.error || '')) && keys.length > 1 && keyIdx < keys.length - 1) {
       const i = state.messages.findIndex((m) => m.id === res.msgId);
       if (i >= 0) state.messages.splice(i, 1);
@@ -859,7 +982,7 @@ function setSendState() {
   const busy = !!streaming;
   dom.send.innerHTML = busy ? ICON.stop : ICON.send;
   dom.send.classList.toggle('stop', busy);
-  dom.send.disabled = !busy && !dom.input.value.trim();
+  dom.send.disabled = !busy && !dom.input.value.trim() && !pendingFile;
 }
 
 function renderTargetRow() {
@@ -905,10 +1028,27 @@ function targetsForRound() {
 
 async function sendUser() {
   if (streaming) return;
-  const text = dom.input.value.trim();
-  if (!text) return;
+  const typed = dom.input.value.trim();
+  const pf = pendingFile;
+  if (!typed && !pf) return;
   const quoted = pendingReply;
-  const msg = addMessage({ role: 'user', text, replyTo: quoted || null });
+  pendingFile = null;
+  renderAttachBar();
+  let file = null;
+  let body = typed;
+  if (pf) {
+    file = { kind: pf.kind, name: pf.name, w: pf.w, h: pf.h, size: pf.size, id: null };
+    if (pf.kind === 'image') {
+      const fid = 'f-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      try { await putBlob(fid, pf.blob); file.id = fid; }
+      catch { toast('مش قادر أحفظ الصورة على الجهاز', 'err'); }
+      body = typed || '📷 صورة';
+    } else {
+      body = pf.text;
+      file.size = pf.size;
+    }
+  }
+  const msg = addMessage({ role: 'user', text: body, replyTo: quoted || null, file });
   pendingReply = null;
   renderReplyBar();
   dom.input.value = '';
@@ -917,7 +1057,7 @@ async function sendUser() {
   renderMessages();
   scrollToBottom();
 
-  const inText = state.members.filter((m) => text.includes('@' + m.name)).map((m) => m.id);
+  const inText = state.members.filter((m) => typed.includes('@' + m.name)).map((m) => m.id);
   const picked = [...new Set([...mentions, ...inText])];
   let targets;
   if (picked.length) {
@@ -1053,6 +1193,8 @@ function wire() {
   $('#sheetClose').innerHTML = ICON.close;
   $('#btnMembers').onclick = openMembers;
   $('#btnSettings').onclick = openSettings;
+  $('#btnPlus').innerHTML = ICON.plus;
+  $('#btnPlus').onclick = openAttach;
   dom.send.innerHTML = ICON.send;
   dom.send.onclick = () => {
     if (streaming) { streaming.controller.abort(); return; }
@@ -1091,6 +1233,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 async function boot() {
   wire();
   renderAll();
+  renderAttachBar();
   renderTyping();
   renderReplyBar();
   autoGrow();
