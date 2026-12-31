@@ -25,28 +25,28 @@ Deno.serve(async (req) => {
   const got = await fetch(rest(`messages?id=eq.${encodeURIComponent(message_id)}&select=*`), { headers: headers() });
   const rows = await got.json();
   const msg = Array.isArray(rows) ? rows[0] : null;
-  if (!msg || msg.author === 'instinct') return new Response('skip');
+  if (!msg || msg.author_role === 'leader') return new Response('skip');
 
   const hist = await fetch(rest(`messages?room_id=eq.${encodeURIComponent(room)}&order=created_at.desc&limit=14`), { headers: headers() });
   const recent = ((await hist.json()) || []).reverse();
 
   const reply = await leaderReply({
     provider: LEADER_PROVIDER, key: LEADER_KEY, model: LEADER_MODEL,
-    text: msg.body || '', recent, room: 'الغرفة'
+    text: msg.body || '', recent: recent.map((r) => ({ role: r.author_role === 'user' ? 'user' : 'member', name: r.author_name, text: r.body })), room: 'الغرفة'
   });
 
   if (reply.ok) {
     await fetch(rest('messages'), {
       method: 'POST', headers: headers(),
-      body: JSON.stringify([{ room_id: room, author: 'instinct', role: 'member', name: 'Instinct', body: reply.text, model: reply.model, created_at: new Date().toISOString() }])
+      body: JSON.stringify([{ room_id: room, member_id: 'leader', author_name: 'Instinct', author_role: 'leader', body: reply.text, created_at: new Date().toISOString() }])
     });
-    await fetch(rest(`members?id=eq.instinct`), {
+    await fetch(rest(`members?id=eq.leader`), {
       method: 'PATCH', headers: headers(),
       body: JSON.stringify({ state: 'ok', model: reply.model, error: null, last_at: new Date().toISOString() })
     });
   } else {
     // one honest state on the member, with the provider's own words
-    await fetch(rest(`members?id=eq.instinct`), {
+    await fetch(rest(`members?id=eq.leader`), {
       method: 'PATCH', headers: headers(),
       body: JSON.stringify({ state: 'error', model: reply.model, error: reply.error, last_at: new Date().toISOString() })
     });

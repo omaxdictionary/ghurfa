@@ -1,11 +1,18 @@
--- The leader, woken by the database itself: a message row is inserted, Postgres calls
--- the edge function, the reply is written back. No browser, no polling, no card.
+-- The leader, woken by the database itself: a message row lands, Postgres calls the edge
+-- function, the reply is written back. No browser, no polling, no card.
+-- Written against 0001_room.sql: messages(id, room_id, member_id, author_name,
+-- author_role, body, image_url, created_at), members(id, room_id, name, provider, model,
+-- role, color, avatar_url, created_at).
 
 create extension if not exists pg_net with schema extensions;
 
--- the leader is a member like any other, with its own identity and its own state
-insert into public.members (id, room_id, name, role, model, avatar, state, created_at)
-values ('instinct', 'main', 'Instinct', 'leader', null, null, 'ok', now())
+-- the leader says what state it is in, like any other member
+alter table public.members add column if not exists state text;
+alter table public.members add column if not exists error text;
+alter table public.members add column if not exists last_at timestamptz;
+
+insert into public.members (id, room_id, name, role, color, state)
+values ('leader', 'main', 'Instinct', 'leader', '#2FBF87', 'ok')
 on conflict (id) do update set role = 'leader', name = 'Instinct';
 
 create or replace function public.wake_leader()
@@ -17,9 +24,9 @@ declare
   fn_url text := coalesce(current_setting('app.leader_url', true), '');
   shared text := coalesce(current_setting('app.leader_secret', true), '');
 begin
-  -- never wake on the leader's own words, and never on a member's aside
-  if new.author = 'instinct' then return new; end if;
-  if new.author <> 'user' then return new; end if;
+  -- never wake on the leader's own words, and never on another member's aside
+  if new.author_role = 'leader' then return new; end if;
+  if new.author_role <> 'user' then return new; end if;
   if fn_url = '' then return new; end if;   -- nothing configured yet: the row stands, no call
   perform extensions.net.http_post(
     url := fn_url,
