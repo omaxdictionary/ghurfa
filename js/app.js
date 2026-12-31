@@ -485,7 +485,6 @@ function msgNode(m) {
     if (m.text) text.appendChild(el('div', 'imgcap', esc(m.text)));
   } else {
     text.innerHTML = markdownish(m.text || '');
-    if (m.status === 'streaming') text.appendChild(el('span', 'caret'));
   }
   body.appendChild(text);
 
@@ -538,6 +537,7 @@ function noticeNode(n) {
 
 let lastDayKey = '';
 function renderMessages() {
+  streamDom.clear();
   const atBottom = isAtBottom();
   dom.messages.innerHTML = '';
   lastDayKey = '';
@@ -919,6 +919,8 @@ function failNode(m) {
 }
 
 /* ---------- streaming ---------- */
+const streamDom = new Map();
+
 function patchStreaming(msg) {
   const node = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .text`);
   if (!node) return;
@@ -928,7 +930,6 @@ function patchStreaming(msg) {
     if (wrap) wrap.classList.add('error');
     return;
   }
-  node.innerHTML = markdownish(msg.text || '') + (msg.status === 'streaming' ? '<span class="caret"></span>' : '');
   const wrap = dom.messages.querySelector(`.msg[data-id="${msg.id}"]`);
   if (wrap) {
     const label = wrap.querySelector('.livelabel');
@@ -945,7 +946,38 @@ function patchStreaming(msg) {
       }
     }
   }
-  if (isAtBottom()) scrollToBottom(false);
+
+  // words fade in as they arrive; nothing already on screen is re-rendered
+  let st = streamDom.get(msg.id);
+  if (!st || st.node !== node) {
+    node.innerHTML = '';
+    st = { node, words: 0, tail: document.createTextNode('') };
+    node.appendChild(st.tail);
+    streamDom.set(msg.id, st);
+  }
+  const parts = String(msg.text || '').split(/(\s+)/);
+  let tail = '';
+  if (parts.length && parts[parts.length - 1] && !/\s/.test(parts[parts.length - 1])) tail = parts.pop();
+  const added = parts.length - st.words;
+  for (let i = st.words; i < parts.length; i += 1) {
+    const chunk = parts[i];
+    if (!chunk) continue;
+    if (/^\s+$/.test(chunk)) {
+      node.insertBefore(document.createTextNode(chunk), st.tail);
+    } else {
+      const w = document.createElement('span');
+      w.className = 'wd';
+      w.style.animationDelay = `${Math.min(i - st.words, 9) * 16}ms`;
+      w.textContent = chunk;
+      node.insertBefore(w, st.tail);
+    }
+  }
+  st.words = parts.length;
+  if (st.tail.textContent !== tail) st.tail.textContent = tail;
+  if (added > 0 && isAtBottom()) {
+    if (st.raf) cancelAnimationFrame(st.raf);
+    st.raf = requestAnimationFrame(() => { scrollToBottom(false); });
+  }
 }
 
 async function liveModels(provider, force = false) {
@@ -1015,6 +1047,7 @@ async function attemptReply(member, model, ctx, key) {
     msg.steps.push({ t: Date.now(), label: `خلص (${text.trim().length} حرف)` });
     msg.status = 'done';
     msg.model = model;
+    streamDom.delete(msg.id);
     recordUse(member.provider, model);
     if (meta.rate) setLimit(member.provider + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
