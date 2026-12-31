@@ -87,70 +87,53 @@ async function leaderReply({ provider, key, model, text, recent, room, fetchImpl
 }
 
 
-// The same brain as the Firebase function, hosted where it costs nothing and needs no card.
-// Deno entry point: read the row, answer as Instinct, write the reply and the member state.
+// Postgres directly: the platform's REST key is not accepted by this project, and a
+// database connection needs no key dance at all.
+import postgres from 'npm:postgres@3.4.5';
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
-// the new secret keys are the ones this project accepts; the legacy service role is the fallback
-function secretKey(): string {
-  const raw = Deno.env.get('SUPABASE_SECRET_KEYS') || '';
-  try {
-    const parsed = JSON.parse(raw);
-    const first = parsed && (parsed.default || Object.values(parsed)[0]);
-    if (typeof first === 'string' && first) return first;
-  } catch { /* not json: fall through */ }
-  if (raw && !raw.startsWith('{')) return raw;
-  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-}
-const SERVICE_KEY = secretKey();
+const DB_URL = Deno.env.get('SUPABASE_DB_URL') || '';
 const LEADER_KEY = Deno.env.get('LEADER_KEY') || '';
 const LEADER_MODEL = Deno.env.get('LEADER_MODEL') || '';
 const LEADER_PROVIDER = Deno.env.get('LEADER_PROVIDER') || 'gemini';
 const SHARED = Deno.env.get('LEADER_SECRET') || '';
 
-const rest = (path: string) => `${SUPABASE_URL}/rest/v1/${path}`;
-const headers = () => ({
-  apikey: SERVICE_KEY,
-  Authorization: `Bearer ${SERVICE_KEY}`,
-  'Content-Type': 'application/json'
-});
-
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('no', { status: 405 });
   if (SHARED && req.headers.get('x-leader-secret') !== SHARED) return new Response('no', { status: 401 });
-  // the body is read once and used for everything
   const payload: any = await req.json().catch(() => ({}));
-  const { room, message_id } = payload;
+  const { room, message_id, body, author_role } = payload;
   if (!room || !message_id) return new Response('bad', { status: 400 });
-  const msg = { body: payload.body || '', author_role: payload.author_role || 'user' };
-  if (msg.author_role === 'leader' || !String(msg.body).trim()) {
-    return new Response(JSON.stringify({ skip: true, role: msg.author_role }), { headers: { 'Content-Type': 'application/json' } });
+  if ((author_role || 'user') !== 'user') return json({ skip: true, role: author_role });
+  if (!String(body || '').trim()) return json({ skip: true, reason: 'empty' });
+
+  const sql = postgres(DB_URL, { prepare: false, max: 1, idle_timeout: 5 });
+  try {
+    if (!LEADER_KEY) {
+      await sql`update public.members set state = 'error', error = 'مفيش مفتاح للقائد لسه', last_at = now() where id = 'leader'`;
+      return json({ ok: false, error: 'no leader key yet', wrote: 'state' });
+    }
+    const recent = await sql`select author_role, author_name, body from public.messages
+      where room_id = ${room} order by created_at desc limit 14`;
+    const reply = await leaderReply({
+      provider: LEADER_PROVIDER, key: LEADER_KEY, model: LEADER_MODEL,
+      text: body, recent: recent.map((r: any) => ({ role: r.author_role === 'user' ? 'user' : 'member', name: r.author_name, text: r.body })),
+      room: 'الغرفة'
+    });
+    if (reply.ok) {
+      await sql`insert into public.messages (room_id, member_id, author_name, author_role, body)
+        values (${room}, 'leader', 'Instinct', 'leader', ${reply.text})`;
+      await sql`update public.members set state = 'ok', error = null, model = ${reply.model}, last_at = now() where id = 'leader'`;
+    } else {
+      await sql`update public.members set state = 'error', error = ${reply.error}, model = ${reply.model}, last_at = now() where id = 'leader'`;
+    }
+    return json({ ok: reply.ok, error: reply.error || null, latencyMs: reply.latencyMs });
+  } catch (e) {
+    return json({ ok: false, error: String((e && (e as any).message) || e) }, 500);
+  } finally {
+    await sql.end({ timeout: 1 }).catch(() => {});
   }
-
-  const hist = await fetch(rest(`messages?room_id=eq.${encodeURIComponent(room)}&order=created_at.desc&limit=14`), { headers: headers() });
-  const histBody = await hist.json().catch(() => null);
-  const recent = Array.isArray(histBody) ? histBody.reverse() : [];
-
-  const reply = await leaderReply({
-    provider: LEADER_PROVIDER, key: LEADER_KEY, model: LEADER_MODEL,
-    text: msg.body || '', recent: recent.map((r) => ({ role: r.author_role === 'user' ? 'user' : 'member', name: r.author_name, text: r.body })), room: 'الغرفة'
-  });
-
-  if (reply.ok) {
-    await fetch(rest('messages'), {
-      method: 'POST', headers: headers(),
-      body: JSON.stringify([{ room_id: room, member_id: 'leader', author_name: 'Instinct', author_role: 'leader', body: reply.text, created_at: new Date().toISOString() }])
-    });
-    await fetch(rest(`members?id=eq.leader`), {
-      method: 'PATCH', headers: headers(),
-      body: JSON.stringify({ state: 'ok', model: reply.model, error: null, last_at: new Date().toISOString() })
-    });
-  } else {
-    // one honest state on the member, with the provider's own words
-    await fetch(rest(`members?id=eq.leader`), {
-      method: 'PATCH', headers: headers(),
-      body: JSON.stringify({ state: 'error', model: reply.model, error: reply.error, last_at: new Date().toISOString() })
-    });
-  }
-  return new Response(JSON.stringify({ ok: reply.ok, error: reply.error || null, wrote: reply.ok, hist: Array.isArray(histBody) ? histBody.length : 'not-array' }), { headers: { 'Content-Type': 'application/json' } });
 });
+
+function json(o: unknown, status = 200) {
+  return new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+}
