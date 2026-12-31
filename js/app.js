@@ -4132,7 +4132,7 @@ function openSettings(focusProvider) {
 
   const dataCard = el('div', 'card');
   dataCard.appendChild(el('h3', null, 'بياناتك'));
-  dataCard.appendChild(el('p', null, 'المحادثة والأعضاء والمفاتيح كلها على الجهاز ده. خد نسخة لو عايز تنقلها.'));
+  dataCard.appendChild(el('p', null, 'المحادثة والأعضاء على الجهاز ده، وخد نسخة لو عايز تنقلها. المفاتيح بتتحفظ في الغرفة كمان عشان القائد يقرا مفتاحه منها.'));
   const row = el('div', 'row wrap');
   row.style.marginTop = '10px';
 
@@ -4267,7 +4267,7 @@ function openSettings(focusProvider) {
   const about = el('div', 'hintline');
   about.style.textAlign = 'center';
   about.style.margin = '18px 0 6px';
-  about.textContent = 'الغرفة · نسخة 1.0 · مفاتيحك على جهازك بس';
+  about.textContent = 'الغرفة · نسخة 1.0 · مفاتيحك في الغرفة';
   box.appendChild(about);
 
   openPanel('الإعدادات', box, { controls: false });
