@@ -1819,8 +1819,22 @@ async function boot() {
   if (noKeys && !state.messages.length) setTimeout(openSettings, 450);
 
   if ('serviceWorker' in navigator) {
+    // a new build must actually reach him: check on load and whenever the app comes back,
+    // and reload once when a new worker takes over, so he never runs yesterday's code
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      location.reload();
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) reg.update().catch(() => {});
+        });
+      }).catch(() => {});
     });
   }
 }
