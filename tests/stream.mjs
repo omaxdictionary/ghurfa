@@ -1,7 +1,7 @@
 import puppeteer from 'puppeteer-core';
 import fs from 'fs';
 const BASE = process.env.BASE || 'http://127.0.0.1:8123/';
-const B64 = fs.readFileSync('/tmp/imgb64.txt', 'utf8').trim();
+const B64 = fs.readFileSync(new URL('./fixtures/refimg.png', import.meta.url)).toString('base64');
 fs.rmSync('/tmp/sframes', { recursive: true, force: true });
 fs.mkdirSync('/tmp/sframes', { recursive: true });
 fs.rmSync('/tmp/iframes', { recursive: true, force: true });

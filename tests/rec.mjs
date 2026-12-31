@@ -7,7 +7,7 @@ const TAG = `${WHAT}-${MODE}`;
 const DIR = `/tmp/sc-${TAG}`;
 fs.rmSync(DIR, { recursive: true, force: true });
 fs.mkdirSync(DIR, { recursive: true });
-const B64 = fs.readFileSync('/tmp/refimg.png').toString('base64');
+const B64 = fs.readFileSync(new URL('./fixtures/refimg.png', import.meta.url)).toString('base64');
 const LONG = 'بص يا عمر، الحسبة كده: الميزانية 2000 جنيه، منها 700 للطباعة و500 للإعلان على السوشيال و300 للتصوير و500 احتياطي لأي مفاجأة. الإطلاق يوم 15 يناير زي ما اتفقنا، بس لازم المطبعة تخلص قبلها بأسبوع عشان لو حصل تأخير نلحق نغيّر. الإعلان يبدأ يوم 5 يناير ويشتغل أسبوعين، والتصوير نعمله الأسبوع الجاي قبل الزحمة. لو الميزانية زادت شوية مش مشكلة، بس متعديش 2400.';
 
 const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-dev-shm-usage'] });

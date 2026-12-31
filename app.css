@@ -972,6 +972,10 @@ html[data-theme="light"] .imgsheen { mix-blend-mode: overlay; }
 .imgframe.has-real .imghalftone,
 .imgframe.has-real .imgsheen,
 .imgframe.has-real .imgwave { opacity: 0; transition: opacity .95s var(--soft); }
+/* the halftone's own keyframes animate opacity, and a running animation beats a
+   plain declaration — so the dots kept sitting on top of the finished picture.
+   Stop the animation when the real image arrives and let it fade out. */
+.imgframe.has-real .imghalftone { animation: none; }
 
 .imgreal {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
