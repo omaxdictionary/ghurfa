@@ -1362,6 +1362,10 @@ async function attemptReply(member, model, ctx, key) {
     save();
     patchStreaming(msg);
     renderMessages();
+    // he is not looking at the room: tell him on the phone, in the member's own name
+    if (document.hidden && text.trim()) {
+      notifyFromMember(member.name, text.trim().slice(0, 140)).catch(() => {});
+    }
     return { ok: true, msgId: msg.id, text };
   } catch (e) {
     // 402 / 429 are not a hiccup: the provider said this key is out. remember why, so the usage page can show it in red.
