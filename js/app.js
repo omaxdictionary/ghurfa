@@ -564,6 +564,21 @@ function markdownish(text) {
   return s;
 }
 
+// A long answer is not a wall: it shows its beginning, fades at the cut, and one tap opens it.
+// Same rule in the chat and on the work board, so nothing long is either hidden or dumped.
+function maybeExpand(node, host, raw, max) {
+  const limit = max || 320;
+  if (String(raw || '').trim().length <= limit) return;
+  node.classList.add('clamped');
+  const btn = el('button', 'morebtn', 'عرض المزيد');
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    const stillClamped = node.classList.toggle('clamped');
+    btn.textContent = stillClamped ? 'عرض المزيد' : 'عرض أقل';
+  };
+  host.appendChild(btn);
+}
+
 function msgNode(m) {
   const member = m.memberId ? memberById(m.memberId) : null;
   const mine = m.role === 'user';
@@ -701,6 +716,7 @@ function msgNode(m) {
     text.innerHTML = markdownish(m.text || '');
   }
   body.appendChild(text);
+  if (m.status === 'done') maybeExpand(text, body, m.text, 320);
   if (m.noImage && m.status === 'done') {
     body.appendChild(el('div', 'imgcap', 'الموديل مردّش بصورة — ده رده بالكلام.'));
   }
@@ -2630,8 +2646,16 @@ function boardRow(t) {
   top.appendChild(el('span', 'bpill ' + st.cls, esc(st.t)));
   row.appendChild(top);
   row.appendChild(el('div', 'bttl', esc(t.title || '')));
-  if (t.brief) row.appendChild(el('div', 'bbrief', esc(t.brief)));
-  if (t.result) row.appendChild(el('div', 'bout', esc(t.result)));
+  if (t.brief) {
+    const b = el('div', 'bbrief', esc(t.brief));
+    row.appendChild(b);
+    maybeExpand(b, row, t.brief, 140);
+  }
+  if (t.result) {
+    const o = el('div', 'bout', esc(t.result));
+    row.appendChild(o);
+    maybeExpand(o, row, t.result, 220);
+  }
   if (t.status === 'failed') {
     const f = el('div', 'bfail', esc([t.error, t.provider_msg].filter(Boolean).join(' — ') || 'فشلت من غير سبب مسجل'));
     row.appendChild(f);

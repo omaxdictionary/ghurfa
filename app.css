@@ -1340,3 +1340,12 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
   border:1px solid color-mix(in srgb,var(--danger) 28%,transparent);font-size:11.5px;color:var(--danger);line-height:1.6}
 .bnote{margin-top:8px;font-size:11.5px;color:var(--warn);line-height:1.6}
 .bmeta{font-size:10.5px;color:var(--text-3);margin-top:7px}
+
+/* long text: the beginning, a fade at the cut, and one tap to open it */
+.clamped{max-height:7.4em;overflow:hidden;
+  -webkit-mask-image:linear-gradient(180deg,#000 66%,rgba(0,0,0,.15));
+  mask-image:linear-gradient(180deg,#000 66%,rgba(0,0,0,.15))}
+.bbrief.clamped,.bout.clamped{max-height:4.8em}
+.morebtn{appearance:none;border:0;background:transparent;color:var(--accent);font:inherit;
+  font-size:12px;font-weight:600;padding:6px 0 0;cursor:pointer;display:block}
+.morebtn:hover{text-decoration:underline}
