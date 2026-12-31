@@ -17,7 +17,9 @@ await p.evaluateOnNewDocument(() => {
       return new Response(JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (u.includes('generativelanguage.googleapis.com')) {
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'أيوه يا عمر، أنا سامعك.' }] }, finishReason: 'STOP' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      const chunk = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'أيوه يا عمر، أنا سامعك.' }] } }] }) + '\n\n'
+        + 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }] }) + '\n\n';
+      return new Response(chunk, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
     return real(url, opts);
   };

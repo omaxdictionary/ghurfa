@@ -1,4 +1,4 @@
-const VERSION = 'ghurfa-v32';
+const VERSION = 'ghurfa-v33';
 const SHELL = [
   './',
   './index.html',
