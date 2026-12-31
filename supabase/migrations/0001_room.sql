@@ -115,3 +115,8 @@ create policy keepalive_read on public.keepalive for select to anon using (true)
 
 -- realtime for the room
 alter publication supabase_realtime add table public.messages;
+
+-- RLS decides which rows; grants decide whether the role may touch the table at all.
+-- Without these the publishable key gets "permission denied for table" even with policies.
+grant usage on schema public to anon, authenticated;
+grant select on public.rooms, public.members, public.messages, public.keepalive to anon, authenticated;
