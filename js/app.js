@@ -1245,34 +1245,81 @@ function modelLabelOf(provider, model) {
 
 // every chat model on every saved key becomes a member, named by the model itself.
 // no invented people, no hand-adding fifteen models.
+// a model is one member even when several providers or keys can serve it.
+// the tail of the id names the model: "deepseek/deepseek-chat" and "deepseek-chat"
+// are the same DeepSeek, not two members.
+function modelKey(id) {
+  const raw = String(id || '').toLowerCase().trim();
+  const tail = raw.split('/').pop() || raw;
+  return tail.replace(/:free$/, '').replace(/:beta$/, '').replace(/:latest$/, '').replace(/-latest$/, '');
+}
+
+function memberBackers(m) {
+  const list = Array.isArray(m.backers) && m.backers.length
+    ? m.backers
+    : [{ provider: m.provider, model: m.model }];
+  const out = [];
+  for (const b of list) {
+    if (!b || !b.provider || !b.model) continue;
+    if (!out.some((x) => x.provider === b.provider && x.model === b.model)) out.push({ provider: b.provider, model: b.model });
+  }
+  return out;
+}
+
+// which providers can answer for this member right now
+function memberSources(m) {
+  return [...new Set(memberBackers(m).map((b) => b.provider))];
+}
+
 async function syncMembers(providers = PROVIDER_ORDER) {
   let changed = false;
+  const live = new Map();          // provider -> the model ids it offered this time
   for (const pid of providers) {
     if (!hasKey(pid)) continue;
     let list = [];
     try { list = await liveModels(pid, true); } catch { continue; }
     if (!list || !list.length) continue;
     const usable = list.filter((x) => x.chat !== false && !x.paid);
-    const seen = new Set(usable.map((x) => x.id));
+    live.set(pid, new Set(usable.map((x) => x.id)));
     for (const it of usable) {
       const name = it.label || prettyModelName(it.id);
-      const existing = state.members.find((m) => m.provider === pid && m.model === it.id);
+      const key = modelKey(it.id);
+      const existing = state.members.find((m) => m.key === key)
+        || state.members.find((m) => modelKey(m.model) === key);
       if (existing) {
+        existing.key = key;
         existing.gone = false;
-        if (!existing.renamed && existing.name !== name) { existing.name = name; changed = true; }
+        const backers = memberBackers(existing);
+        if (!backers.some((b) => b.provider === pid && b.model === it.id)) {
+          backers.push({ provider: pid, model: it.id });
+          existing.backers = backers;
+          changed = true;
+        } else if (!Array.isArray(existing.backers)) {
+          existing.backers = backers;
+          changed = true;
+        }
+        if (!existing.renamed && existing.name !== name && existing.provider === pid) { existing.name = name; changed = true; }
         if (!existing.family) existing.family = familyOf(it.id);
         continue;
       }
       const fam = familyOf(it.id);
-      state.members.push(makeMember({
+      const m = makeMember({
         name, provider: pid, model: it.id, family: fam,
         color: (FAMILIES[fam] || FAMILIES.other).color, auto: true
-      }));
+      });
+      m.key = key;
+      m.backers = [{ provider: pid, model: it.id }];
+      state.members.push(m);
       changed = true;
     }
-    for (const m of state.members) {
-      if (m.provider === pid && !seen.has(m.model) && !m.gone) { m.gone = true; changed = true; }
-    }
+  }
+  // a member is only gone when no key on this device can serve its model any more
+  for (const m of state.members) {
+    const anyLive = memberBackers(m).some((b) => {
+      const set = live.get(b.provider);
+      return !set || set.has(b.model);
+    });
+    if (!anyLive && !m.gone) { m.gone = true; changed = true; }
   }
   if (changed) { save(); renderAll(); }
   return changed;
@@ -1412,10 +1459,10 @@ async function respond(member, opts = {}) {
   }
   await ensureModel(member);
 
-  // a member whose model is gone or resting is never asked: no request, no red line,
-  // no notice in the transcript — one line outside it when the round ends
-  const resting = member.gone ? { status: 404 } : blockActive(member.provider, member.model);
-  if (resting) {
+  // the member is every key that can serve its model. it rests only when none of them
+  // can answer: no request, no red line, one line outside the transcript when the round ends
+  const backers = memberBackers(member).filter((b) => hasKey(b.provider) && !blockActive(b.provider, b.model));
+  if (!backers.length) {
     roundResting.add(member.id);
     return false;
   }
@@ -1455,26 +1502,32 @@ async function respond(member, opts = {}) {
     } catch { image = null; }
   }
 
-  const keys = keysFor(member.provider);
-  let keyIdx = 0;
-  let model = member.model;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo, image }, keys[keyIdx % keys.length]);
-    if (!res.ok && (res.status === 429 || res.kind === 'key' || /مزنوقة/.test(res.error || '')) && keys.length > 1 && keyIdx < keys.length - 1) {
-      const i = state.messages.findIndex((m) => m.id === res.msgId);
-      if (i >= 0) state.messages.splice(i, 1);
-      keyIdx += 1;
-      attempt -= 1;
-      continue;
+  let last = null;
+  for (const b of backers) {
+    for (const key of keysFor(b.provider)) {
+      const res = await attemptReply(member, b.model, { messages, replyTo: opts.replyTo, image }, key);
+      if (res.ok) {
+        // whichever backer answered goes on the record, so usage and state stay true
+        if (member.provider !== b.provider || member.model !== b.model) {
+          member.provider = b.provider;
+          member.model = b.model;
+          save();
+        }
+        buildRoomMemory();
+        logSelf(member, res.text || '');
+        return true;
+      }
+      // a refusal, a safety stop or a timeout is this model's answer, not a key fault
+      if (!res.kind || res.kind === 'other' || res.kind === 'timeout') return true;
+      if (res.msgId) {
+        const i = state.messages.findIndex((m) => m.id === res.msgId);
+        if (i >= 0) state.messages.splice(i, 1);
+      }
+      last = { kind: res.kind, model: b.model, error: res.error, provider: b.provider };
+      // the next key that can serve the same model takes over, and he never sees the switch
     }
-    if (res.ok) { buildRoomMemory(); logSelf(member, res.text || ''); return true; }
-    // a failure with no category of its own (a safety stop, a refusal, a network error)
-    // keeps the message on screen with the provider's own words instead of a generic card
-    if (!res.kind || res.kind === 'other') return true;
-    failMember(member, { kind: res.kind, model, msgId: res.msgId, error: res.error });
-    return true;
   }
-  renderAll();
+  failMember(member, last || { kind: 'other' });
   return true;
 }
 
@@ -2141,7 +2194,8 @@ function openMembers() {
   const head = el('div', 'sv-sub');
   const sub = el('div', 'grow');
   const stopped = state.members.filter((m) => memberState(m).cls === 'bad').length;
-  sub.textContent = `${state.members.length} عضو من ${new Set(state.members.map((m) => m.provider)).size} مزوّدين` + (stopped ? ` · ${stopped} واقفين` : '');
+  const provCount = new Set(state.members.flatMap((m) => memberSources(m))).size;
+  sub.textContent = `${state.members.length} موديل من ${provCount} مزوّدين` + (stopped ? ` · ${stopped} واقفين` : '');
   head.append(sub, count);
   box.appendChild(head);
 
@@ -2176,7 +2230,7 @@ function openMembers() {
   box.append(sortRow, famRow);
   const list = el('div', 'mlist');
   box.appendChild(list);
-  box.appendChild(el('div', 'mfoot', 'كل موديل على مفتاحك بيدخل عضو لوحده — مش بتضيفه بإيدك'));
+  box.appendChild(el('div', 'mfoot', 'العضو = الموديل. لو نفس الموديل متاح على أكتر من مفتاح أو مزوّد، بيفضل عضو واحد والمفاتيح بتسند بعضها من غير ما تشوف التبديل.'));
 
   const SORTS = [['family', 'العيلة'], ['recent', 'الأحدث'], ['used', 'الأكثر استخدامًا'], ['alpha', 'أبجدي']];
   let sort = 'family';
@@ -2209,8 +2263,12 @@ function openMembers() {
     const av = avatar(m);
     av.classList.add('mav');
     const mid = el('div', 'grow');
-    mid.innerHTML = `<div class="nm">${esc(m.name)}</div>
-      <div class="pv">${esc(PROVIDERS[m.provider]?.short || m.provider)} · ${esc(m.model)}</div>
+    const srcs = memberSources(m);
+    const srcLine = srcs.length > 1
+      ? srcs.map((p) => PROVIDERS[p]?.short || p).join(' + ')
+      : (PROVIDERS[m.provider]?.short || m.provider);
+    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}</div>
+      <div class="pv">${esc(srcLine)} · ${esc(m.model)}</div>
       <div class="st ${st.cls}"><span class="dot"></span>${esc(st.text)}</div>`;
     const sw = switchBtn(!m.muted, (on) => {
       m.muted = !on;
@@ -3032,6 +3090,59 @@ function keyTail(k) {
   return '••••' + String(k).slice(-4);
 }
 
+// a key is only شغال when a model on it really answered. everything else is said plainly,
+// in the provider's own words, and an unasked key is "مش متجرّب", never "شغال".
+const KEY_STATE = {
+  ok:          { t: 'شغال', cls: 'ok' },
+  no_credit:   { t: 'مفيش رصيد', cls: 'bad' },
+  quota:       { t: 'الحد خلص', cls: 'bad' },
+  not_enabled: { t: 'الموديل مش متفعّل على الحساب', cls: 'bad' },
+  bad_key:     { t: 'المفتاح مرفوض', cls: 'bad' },
+  unreachable: { t: 'مش قادر أوصل للمزوّد', cls: 'mut' },
+  unknown:     { t: 'مش معروف — شوف كلام المزود', cls: 'mut' },
+  unchecked:   { t: 'مش متجرّب', cls: 'mut' }
+};
+
+function classifyKeyError(e) {
+  const msg = String((e && e.message) || e || '');
+  const st = e && e.status;
+  if (st === 402 || /credit balance is too low|insufficient|no credit|billing|payment required|402/i.test(msg)) return 'no_credit';
+  if (st === 401 || /invalid.*api key|api key not valid|unauthorized|authentication|401/i.test(msg)) return 'bad_key';
+  if (st === 403 || /not enabled|permission|does not have access|forbidden|403/i.test(msg)) return 'not_enabled';
+  if (st === 429 || /quota|exceeded|rate limit|429/i.test(msg)) return 'quota';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return 'unreachable';
+  return 'unknown';
+}
+
+// asks the provider, then asks a real model to answer one word. that is the only proof
+async function checkKey(pid, key) {
+  const at = Date.now();
+  let models = [];
+  try { models = await listModels(pid, key); }
+  catch (e) { return { state: classifyKeyError(e), msg: String((e && e.message) || e || ''), at }; }
+  const chat = models.filter((x) => x.chat !== false && !x.paid);
+  if (!chat.length) {
+    return { state: 'not_enabled', msg: 'المفتاح اتقرأ، بس مفيش موديل شات متاح عليه.', at };
+  }
+  let lastErr = null;
+  for (const m of chat.slice(0, 3)) {
+    try {
+      const it = streamReply({ provider: pid, key, model: m.id, system: 'رد بكلمة واحدة.', messages: [{ role: 'user', content: 'قول تمام' }], maxTokens: 8 });
+      for await (const chunk of it) { void chunk; break; }
+      return { state: 'ok', msg: '', at, model: m.id, models: chat.length };
+    } catch (e) {
+      lastErr = e;
+      if (classifyKeyError(e) === 'unreachable') break;
+    }
+  }
+  return {
+    state: classifyKeyError(lastErr),
+    msg: String((lastErr && lastErr.message) || lastErr || ''),
+    at,
+    models: chat.length
+  };
+}
+
 function blockedOf(pid, modelId) {
   const snap = getLimit(pid + ':' + modelId);
   return snap && snap.blocked ? snap.blocked : null;
@@ -3465,12 +3576,37 @@ function openSettings(focusProvider) {
     const labelRow = el('div', 'row between');
     labelRow.style.marginBottom = '6px';
     const has = hasKey(pid);
-    const ok = !!state.verified[pid];
     const spareCount = (state.spares[pid] || []).length;
-    const label = (ok ? 'متحقق ✓' : (has ? 'محفوظ — مش متحقق' : 'فاضي')) + (spareCount ? ` · +${spareCount}` : '');
+    const ks = (state.keyState || {})[pid] || { state: has ? 'unchecked' : 'unchecked', at: 0 };
+    const meta = KEY_STATE[ks.state] || KEY_STATE.unchecked;
+    const label = (has ? meta.t : 'فاضي') + (spareCount ? ` · +${spareCount}` : '');
     labelRow.innerHTML = `<label style="font-size:12.5px;color:var(--text-2)">${esc(p.name)}</label>
-      <span class="badge ${ok ? '' : 'mut'}">${label}</span>`;
+      <span class="badge ${meta.cls === 'ok' ? '' : 'mut'}">${esc(label)}</span>`;
     wrap.appendChild(labelRow);
+    const stateLine = el('div', 'keystate ' + meta.cls);
+    const paintState = () => {
+      const cur = (state.keyState || {})[pid] || { state: 'unchecked', at: 0 };
+      const mm = KEY_STATE[cur.state] || KEY_STATE.unchecked;
+      stateLine.className = 'keystate ' + mm.cls;
+      stateLine.innerHTML = '';
+      // the badge says which state it is; this line carries the evidence, never a verdict on its own
+      if (cur.state === 'ok') {
+        stateLine.appendChild(el('span', 'ksub', 'ردّ فعلًا: ' + esc(cur.model || '')));
+      } else {
+        stateLine.appendChild(el('b', null, esc(mm.t)));
+        if (cur.models) stateLine.appendChild(el('span', 'ksub', esc(`${cur.models} موديل شات متاح على الحساب`)));
+      }
+      if (cur.at) stateLine.appendChild(el('span', 'kat', 'آخر فحص ' + clockOf(cur.at)));
+      else stateLine.appendChild(el('span', 'kat', 'لسه ما اتفحصش — دوس «افحص»'));
+      if (cur.msg) {
+        const raw = el('span', 'kmsg', esc(String(cur.msg).slice(0, 220)));
+        raw.setAttribute('dir', 'ltr');
+        stateLine.appendChild(raw);
+      }
+      if (!cur.at && !has) stateLine.appendChild(el('span', 'ksub', 'محطوطش مفتاح لسه'));
+    };
+    paintState();
+    wrap.appendChild(stateLine);
 
     const row = el('div', 'row');
     const inp = el('input', 'input');
@@ -3491,36 +3627,36 @@ function openSettings(focusProvider) {
       if (state.keys[pid]) syncMembers([pid]).catch(() => {});
       openSettings(pid);
     };
-    const testBtn = el('button', 'btn sm', 'اختبر');
+    const testBtn = el('button', 'btn sm', 'افحص');
     const result = el('div', 'hintline');
     result.style.display = 'none';
     testBtn.onclick = async () => {
       const k = inp.value.trim();
       if (!k) { toast('حط المفتاح الأول', 'err'); return; }
       testBtn.disabled = true;
-      testBtn.textContent = 'بيختبر…';
+      testBtn.textContent = 'بيفحص…';
       result.style.display = '';
       result.style.color = 'var(--text-2)';
-      result.textContent = `بنسأل ${p.name} لو المفتاح شغال…`;
-      const r = await testKey(pid, k);
+      result.textContent = `بنسأل ${p.name}، وبعدين بنخلي موديل عليه يرد فعلًا…`;
+      // the key is only judged by what the provider answers, never by how it looks
+      const r = await checkKey(pid, k);
       testBtn.disabled = false;
-      testBtn.textContent = 'اختبر';
-      if (r.ok) {
-        result.style.color = 'var(--accent-2)';
-        state.keys[pid] = k;
-        state.verified[pid] = true;
-        clearBlocks(pid);
-        save(true);
-        syncMembers([pid]).then(() => {
-          const list = state.models[pid] || [];
-          if (list.length) result.textContent = `✓ ${r.detail || 'المفتاح شغال'} · ${list.length} موديل اتقرأ من حسابك`;
-        });
-        const badge = labelRow.querySelector('.badge');
-        if (badge) { badge.textContent = 'متحقق ✓'; badge.classList.remove('mut'); }
-      } else {
-        result.style.color = 'var(--danger)';
-        result.textContent = '✕ ' + (r.why || 'المفتاح مش شغال');
+      testBtn.textContent = 'افحص';
+      state.keys[pid] = k;
+      state.keyState = state.keyState || {};
+      state.keyState[pid] = r;
+      state.verified[pid] = r.state === 'ok';
+      if (r.state === 'ok') clearBlocks(pid);
+      save(true);
+      result.style.display = 'none';
+      paintState();
+      const badge = labelRow.querySelector('.badge');
+      if (badge) {
+        const mm = KEY_STATE[r.state] || KEY_STATE.unchecked;
+        badge.textContent = (has ? mm.t : 'فاضي') + (spareCount ? ` · +${spareCount}` : '');
+        badge.classList.toggle('mut', mm.cls !== 'ok');
       }
+      if (r.state === 'ok') syncMembers([pid]).catch(() => {});
     };
     row.append(inp, saveBtn, testBtn);
     wrap.appendChild(row);

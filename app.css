@@ -1223,3 +1223,19 @@ body.panel-side-left  .pgrip::after{ right:4px; }
    translucent on top of it, or the sheet's corner shows through the gradient */
 body.sheet-open .composer{ background: var(--bg); }
 body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
+
+/* one member, every key behind it */
+.mrow .pool{display:inline-block;margin-inline-start:6px;padding:1px 6px;border-radius:7px;
+  background:color-mix(in srgb, var(--accent) 14%, transparent);color:var(--accent);font-size:10.5px;font-weight:600}
+
+/* a key's state is what the provider said, never a guess */
+.keystate{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--text-2)}
+.keystate b{font-weight:600}
+.keystate.ok b{color:var(--accent-2)}
+.keystate.bad b{color:var(--danger)}
+.keystate.mut b{color:var(--text-3)}
+.keystate .ksub{color:var(--text-3);font-size:11px}
+.keystate .kat{color:var(--text-3);font-size:10.5px}
+.keystate .kmsg{display:block;flex:1 0 100%;direction:ltr;text-align:start;color:var(--text-3);
+  font-size:10.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:4px 7px;
+  overflow:hidden;text-overflow:ellipsis}

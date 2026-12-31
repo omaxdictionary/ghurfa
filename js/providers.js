@@ -339,6 +339,66 @@ export const PROVIDERS = {
     }
   },
 
+  tokenharbor: {
+    id: 'tokenharbor',
+    name: 'Token Harbor',
+    short: 'Token Harbor',
+    color: '#3FBFD0',
+    keyHint: 'المفتاح بيبدأ بـ thk_live_',
+    keyUrl: 'https://tokenharbor.ai/dashboard/api-keys',
+    keyPlaceholder: 'thk_live_…',
+    // one gateway in front of many providers: the same model can come from here and
+    // from another provider, and it stays one member
+    async testKey(key) {
+      const res = await fetch('https://tokenharbor.ai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
+      if (!res.ok) return { ok: false, why: (await explain(res)).msg };
+      const j = await res.json();
+      return { ok: true, detail: `المفتاح شغال — ${(j.data || []).length} موديل متاح` };
+    },
+    async listModels(key) {
+      const res = await fetch('https://tokenharbor.ai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
+      if (!res.ok) await throwFor(res);
+      const j = await res.json();
+      const out = (j.data || []).map((m) => {
+        const id = String(m.id);
+        const free = /:free$/.test(id);
+        const media = /image|embed|tts|whisper|audio|moderation/i.test(id);
+        return {
+          id,
+          label: String(m.name || m.display_name || id),
+          free,
+          chat: !media,
+          paid: false,
+          why: media ? 'موديل صور أو صوت أو إمبيدنج' : ''
+        };
+      });
+      return sortModels(out);
+    },
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
+      const res = await fetch('https://tokenharbor.ai/v1/chat/completions', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens, image))
+      });
+      if (!res.ok) await throwFor(res);
+      if (meta) meta.rate = readRate(res.headers);
+      let any = false;
+      for await (const data of sse(res)) {
+        if (data === '[DONE]') break;
+        let j; try { j = JSON.parse(data); } catch { continue; }
+        const d = j?.choices?.[0]?.delta?.content;
+        if (d) { any = true; yield d; }
+        if (j?.usage && meta) {
+          const inTok = num(j.usage.prompt_tokens) || 0;
+          const outTok = num(j.usage.completion_tokens) || 0;
+          meta.usage = { in: inTok, out: outTok, total: inTok + outTok };
+        }
+      }
+      if (!any) throw new Error(ERR.empty);
+    }
+  },
+
   anthropic: {
     id: 'anthropic',
     name: 'Anthropic (Claude)',
@@ -423,6 +483,11 @@ export const QUOTA = {
     real: true,
     note: 'OpenRouter بيرجّع عدّاد الموديلات المجانية الحقيقي لكل مفتاح.',
     limitsUrl: 'https://openrouter.ai/docs/api-reference/limits'
+  },
+  tokenharbor: {
+    real: false,
+    note: 'Token Harbor بيحسب على المحفظة، ومش بينشر عدّاد فاضل في الـ API. رصيدك ومصاريفك في الداشبورد.',
+    limitsUrl: 'https://tokenharbor.ai/docs'
   },
   anthropic: {
     real: 'minute',

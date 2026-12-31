@@ -6,7 +6,7 @@ export const COLORS = [
   '#F2765A', '#3FBFD0', '#D8739E', '#8FA85B'
 ];
 
-export const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'anthropic'];
+export const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'tokenharbor', 'anthropic'];
 
 // a member is a model, so its identity comes from the model id itself
 export const FAMILIES = {
@@ -63,8 +63,8 @@ function seed() {
     createdAt: now,
     owner: { name: 'عمر' },
     theme: 'dark',
-    keys: { gemini: '', groq: '', openrouter: '', anthropic: '' },
-    spares: { gemini: [], groq: [], openrouter: [], anthropic: [] },
+    keys: { gemini: '', groq: '', openrouter: '', tokenharbor: '', anthropic: '' },
+    spares: { gemini: [], groq: [], openrouter: [], tokenharbor: [], anthropic: [] },
     models: {},
     verified: {},
     memory: {},
@@ -124,7 +124,7 @@ function load() {
     }
     const s = JSON.parse(raw);
     if (!s || !Array.isArray(s.members)) return seed();
-    s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', anthropic: '' }, s.keys || {});
+    s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', tokenharbor: '', anthropic: '' }, s.keys || {});
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
     s.panel = s.panel || { side: 'left', hidden: false };
@@ -155,7 +155,7 @@ function load() {
       m.joinedAt = m.joinedAt || m.createdAt || Date.now();
       if (m.color == null) m.color = (FAMILIES[m.family] || FAMILIES.other).color;
     }
-    s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], anthropic: [] }, s.spares || {});
+    s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], tokenharbor: [], anthropic: [] }, s.spares || {});
     s.verified = s.verified || {};
     for (const m of s.members) {
       m.perm = Object.assign({ autoReply: true, replyToMembers: true, moderatable: true, length: 'short', creativity: 'balanced' }, m.perm || {});
