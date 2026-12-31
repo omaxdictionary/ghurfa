@@ -1304,3 +1304,11 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .mdot.idle{background:color-mix(in srgb, var(--text-3) 55%, transparent);box-shadow:none}
 .nm .mdot{width:8px;height:8px;margin-inline-end:7px}
 .head .mdot{margin-inline-end:7px}
+
+/* the copy control sits on the message itself, small but always there on a touch screen */
+.msgcopy{appearance:none;border:0;background:transparent;color:var(--text-3);padding:2px;margin-inline-start:6px;
+  width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:.55}
+.msgcopy svg{width:14px;height:14px}
+.msgcopy:hover{opacity:1;background:color-mix(in srgb, var(--text-3) 14%, transparent)}
+.msgcopy.done{opacity:1;color:#2FBF87}
+@media (hover:none){.msgcopy{opacity:.8}}

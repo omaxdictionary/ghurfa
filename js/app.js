@@ -597,6 +597,25 @@ function msgNode(m) {
   if (m.byOperator) head.appendChild(el('span', 'tag', 'بصلاحية المشرف'));
 
   head.appendChild(el('span', 'time', formatTime(m.ts)));
+  if (String(m.text || '').trim()) {
+    const cp = el('button', 'msgcopy');
+    cp.innerHTML = ICON.copy;
+    cp.setAttribute('aria-label', 'انسخ الرسالة');
+    cp.title = 'انسخ';
+    cp.onclick = async (ev) => {
+      ev.stopPropagation();
+      const text = String(m.text || '').trim();
+      if (await copyText(text)) {
+        cp.classList.add('done');
+        cp.innerHTML = ICON.check;
+        toast('اتنسخ');
+        setTimeout(() => { cp.classList.remove('done'); cp.innerHTML = ICON.copy; }, 1400);
+      } else {
+        copySheet(text);
+      }
+    };
+    head.appendChild(cp);
+  }
   body.appendChild(head);
 
   if (member && m.model) {
@@ -710,6 +729,22 @@ function msgNode(m) {
   wrap.addEventListener('mouseup', cancelPress);
   wrap.addEventListener('mouseleave', cancelPress);
   wrap.addEventListener('contextmenu', (e) => { e.preventDefault(); openMessageActions(m.id); });
+  // a long press is the phone's own way to a message menu; a short tap must stay a tap
+  let holdTimer = null;
+  let holdFrom = null;
+  const cancelHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } holdFrom = null; };
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    if (e.target.closest('a, button')) return;
+    holdFrom = { x: e.clientX, y: e.clientY };
+    holdTimer = setTimeout(() => { holdTimer = null; openMessageActions(m.id); }, 550);
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!holdFrom) return;
+    if (Math.abs(e.clientX - holdFrom.x) > 10 || Math.abs(e.clientY - holdFrom.y) > 10) cancelHold();
+  });
+  wrap.addEventListener('pointerup', cancelHold);
+  wrap.addEventListener('pointercancel', cancelHold);
   return wrap;
 }
 
@@ -3087,6 +3122,63 @@ function suggestName(model, p) {
   return p ? p.short : 'عضو';
 }
 
+/* ----- copying: the clipboard API, then the old way, then his own hands ----- */
+// A phone browser refuses navigator.clipboard when the page is not focused or the gesture
+// was spent; that refusal used to end in "مش قادر أنسخ" with nothing else to do. So: try the
+// modern call, then the textarea fallback that still works everywhere, and if both are
+// refused, open the text already selected so one long press copies it.
+async function copyText(text) {
+  const t = String(text == null ? '' : text);
+  if (!t) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(t);
+      return true;
+    }
+  } catch { /* fall through to the old way */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.left = '0';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try { ta.setSelectionRange(0, t.length); } catch { /* some keyboards refuse */ }
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch { return false; }
+}
+
+function copySheet(text) {
+  const box = el('div');
+  const ta = el('textarea', 'input');
+  ta.value = String(text || '');
+  ta.rows = 6;
+  ta.readOnly = true;
+  ta.dir = 'auto';
+  ta.style.width = '100%';
+  ta.style.marginBottom = '8px';
+  box.appendChild(ta);
+  box.appendChild(el('p', null, 'المتصفح رفض النسخ لوحده. النص محدد تحت — دوس مطوّل عليه واختار «نسخ»، أو استخدم زرار النسخ في لوحة المفاتيح.'));
+  const again = el('button', 'btn block', 'جرّب النسخ تاني');
+  again.onclick = async () => { if (await copyText(ta.value)) { toast('اتنسخ'); closeSheet(); } else { toast('لسه مرفوض — انسخه بإيدك من النص المحدد', 'err'); } };
+  box.appendChild(again);
+  openSheet('انسخ الرسالة', box);
+  setTimeout(() => { ta.focus(); ta.select(); }, 250);
+}
+
+async function copyMessage(m) {
+  const text = String((m && m.text) || '').trim();
+  if (!text) { toast('الرسالة فاضية', 'err'); return; }
+  if (await copyText(text)) toast('اتنسخ');
+  else copySheet(text);
+}
+
 /* ----- message actions ----- */
 function openMessageActions(mid) {
   const m = findMessage(mid);
@@ -3101,11 +3193,7 @@ function openMessageActions(mid) {
   }]);
   if (m.role !== 'user') rows.push([ICON.reply, 'خلّي حد يرد على الرسالة دي', () => { closeSheet(); setTimeout(() => openReplyPicker(mid), 200); }]);
   if (codeFrom(m)) rows.push([ICON.eye, 'اعرض النتيجة في معاينة', () => { closeSheet(); setTimeout(() => openPreview(codeFrom(m), 'معاينة الكود'), 220); }]);
-  rows.push([ICON.copy, 'انسخ النص', async () => {
-    try { await navigator.clipboard.writeText(m.text || ''); toast('اتنسخ'); }
-    catch { toast('مش قادر أنسخ', 'err'); }
-    closeSheet();
-  }]);
+  rows.push([ICON.copy, 'انسخ النص', () => { closeSheet(); copyMessage(m); }]);
   rows.push([ICON.trash, 'امسح الرسالة', () => {
     const i = state.messages.findIndex((x) => x.id === mid);
     if (i >= 0) { state.messages.splice(i, 1); save(); renderMessages(); }

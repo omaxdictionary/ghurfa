@@ -615,10 +615,30 @@ export async function listModels(provider, key, account) {
   return p.listModels(key, account);
 }
 
+// Some models refuse a developer/system instruction outright and say so in their own words
+// ("Developer instruction is not enabled for this model"). That is the model's rule, not a
+// fault and not a key problem: send the same words as a normal first message and let it answer.
+// Anything else still fails, with the provider's own error, exactly as before.
+function refusesSystem(e) {
+  if (!e) return false;
+  const code = Number(e.status);
+  if (code !== 400 && code !== 422) return false;
+  const words = String(e.providerMsg || e.message || '');
+  return /developer instruction|system instruction|system message|system role|does not support system/i.test(words);
+}
+
 export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut, effort, account }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut, effort, account });
+  const opts = { key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut, effort, account };
+  let said = false;
+  try {
+    for await (const chunk of p.stream(opts)) { said = true; yield chunk; }
+  } catch (e) {
+    // nothing was said yet, so the persona can be re-sent as a message without repeating words
+    if (said || !system || !refusesSystem(e)) throw e;
+    yield* p.stream(Object.assign({}, opts, { system: null, messages: [{ role: 'user', content: system }, ...(messages || [])] }));
+  }
 }
 
 export function friendlyError(e) {
