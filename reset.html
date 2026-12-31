@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A0B0D">
+<title>تحديث الغرفة</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: #0A0B0D; color: #ECEDEF; padding: 24px;
+    font-family: "IBM Plex Sans Arabic", -apple-system, "Segoe UI", Tahoma, sans-serif;
+  }
+  .card { width: 100%; max-width: 420px; text-align: center; }
+  .mark {
+    width: 64px; height: 64px; margin: 0 auto 18px; border-radius: 20px;
+    background: linear-gradient(160deg, #1C1F24, #111317); border: 1px solid #24282F;
+    display: grid; place-items: center; font-size: 26px;
+  }
+  h1 { font-size: 21px; font-weight: 600; margin: 0 0 10px; }
+  p { font-size: 15px; line-height: 1.7; color: #9AA0A9; margin: 0 0 8px; }
+  .steps { margin: 18px 0 22px; text-align: right; }
+  .step { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: #9AA0A9; padding: 7px 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #2E333A; margin-top: 8px; flex: none; }
+  .step.done .dot { background: #2FBF71; }
+  .step.done { color: #ECEDEF; }
+  a.go {
+    display: block; margin-top: 6px; padding: 14px 18px; border-radius: 14px;
+    background: #2FBF71; color: #06120B; text-decoration: none; font-weight: 600; font-size: 15px;
+  }
+  .build { margin-top: 16px; font-size: 12px; color: #6C727B; letter-spacing: .3px; direction: ltr; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="mark">🧹</div>
+  <h1>تنضيف نسخة الغرفة</h1>
+  <p>الصفحة دي بتشيل النسخة القديمة المحفوظة على الجهاز، وبعدها بتفتح الغرفة على آخر نسخة.</p>
+  <div class="steps">
+    <div class="step" id="s1"><span class="dot"></span><span>بنشيل الـ service worker القديم</span></div>
+    <div class="step" id="s2"><span class="dot"></span><span>بنمسح الكاش القديم</span></div>
+    <div class="step" id="s3"><span class="dot"></span><span>بنفتح الغرفة</span></div>
+  </div>
+  <a class="go" id="go" href="/">افتح الغرفة</a>
+  <div class="build" id="build"></div>
+</div>
+<script>
+  (function () {
+    var s1 = document.getElementById('s1');
+    var s2 = document.getElementById('s2');
+    var s3 = document.getElementById('s3');
+    var build = document.getElementById('build');
+
+    fetch('/sw.js?kill=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.text(); })
+      .then(function (t) {
+        var m = t.match(/VERSION\s*=\s*'([^']+)'/);
+        if (m) build.textContent = 'النسخة على السيرفر: ' + m[1];
+      })
+      .catch(function () {});
+
+    (async function () {
+      try {
+        if ('serviceWorker' in navigator) {
+          var regs = await navigator.serviceWorker.getRegistrations();
+          for (var i = 0; i < regs.length; i++) await regs[i].unregister();
+        }
+      } catch (e) {}
+      s1.className = 'step done';
+
+      try {
+        if (window.caches) {
+          var keys = await caches.keys();
+          for (var k = 0; k < keys.length; k++) await caches.delete(keys[k]);
+        }
+      } catch (e) {}
+      s2.className = 'step done';
+
+      s3.className = 'step done';
+      setTimeout(function () { location.replace('/?fresh=' + Date.now()); }, 700);
+    })();
+  })();
+</script>
+</body>
+</html>

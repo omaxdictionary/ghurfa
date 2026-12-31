@@ -191,6 +191,9 @@ function imageFrameDone(m, member) {
 }
 
 /* ---------- room director: who answers, and in what register ---------- */
+const BUILD = 'ghurfa-v61';
+const BUILD_SHORT = BUILD.replace('ghurfa-', '');
+
 const RX_TECH = /كود|برمج|api|خطأ|ايرور|error|داتا|قاعدة بيانات|سيرفر|أداء|اداء|سبيد|تست|ديبلوي|باگ|bug|موديل|توكن|مفتاح|منطق|رياض|معادل|تحليل|أرشكتشر|دالة|function/i;
 const RX_BREADTH = /قارن|مقارنة|أفضل|افضل|ولا |فرق|ليه|إزاي|ازاي|كيف|خطة|خطط|تنظيم|استراتيج|رأيك|رايك|اقترح|شامل|مميزات|عيوب|كل حاجة|أكتر من|اكتر من/i;
 const RX_PLAY = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|هزار|نكتة|بهزر|بضحك|يا شباب|ياشباب|ههه+|جامد|فشيخ|عبيط|ياض|يابا/iu;
@@ -516,6 +519,7 @@ function renderHeader() {
   const live = state.members.filter((m) => !m.muted);
   const muted = state.members.length - live.length;
   const parts = [`${state.members.length} أعضاء`];
+  parts.push(BUILD_SHORT);
   if (muted) parts.push(`${muted} مكتوم`);
   if (!state.members.some((m) => memberReady(m))) parts.push('محتاج مفتاح');
   dom.roomSub.textContent = parts.join(' · ');
@@ -2423,7 +2427,7 @@ async function boot() {
       location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').then((reg) => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
         reg.update().catch(() => {});
         document.addEventListener('visibilitychange', () => {
           if (!document.hidden) reg.update().catch(() => {});
@@ -4779,7 +4783,7 @@ function openSettings(focusProvider) {
   const about = el('div', 'hintline');
   about.style.textAlign = 'center';
   about.style.margin = '18px 0 6px';
-  about.textContent = 'الغرفة · نسخة 1.0 · مفاتيحك في الغرفة';
+  about.textContent = `الغرفة · بناء ${BUILD} · مفاتيحك في الغرفة`;
   box.appendChild(about);
 
   openPanel('الإعدادات', box, { controls: false });
