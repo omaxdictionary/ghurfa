@@ -495,6 +495,39 @@ export const QUOTA = {
   }
 };
 
+// ----- effort: only the values each provider documents, and only where it exists -----
+// anthropic: output_config.effort (docs.claude.com/en/docs/build-with-claude/effort)
+// gemini: thinking_level, and the accepted values differ per model (ai.google.dev/gemini-api/docs/thinking)
+// groq: reasoning_effort on the reasoning models, low / medium / high (console.groq.com/docs/reasoning)
+// openrouter: reasoning.effort, OpenAI-style levels (openrouter.ai/docs/use-cases/reasoning-tokens)
+const GEMINI_LEVELS = [
+  [/gemini-4-neon/, ['low', 'medium', 'high', 'xhigh']],
+  [/gemini-helium|gemini-4-hydrogen/, ['minimal', 'low', 'medium', 'high', 'xhigh']],
+  [/gemini-4-carbon|gemini-3\.8-flash|gemini-3\.1-pro/, ['low', 'medium', 'high']],
+  [/gemini-3\.6-flash|gemini-3\.5-flash-lite|gemini-3\.1-flash-lite/, ['minimal', 'low', 'medium', 'high']],
+  [/nano-banana/, ['minimal', 'medium', 'high']]
+];
+
+export function effortOf(provider, model) {
+  const id = String(model || '').toLowerCase();
+  if (provider === 'anthropic') {
+    return { param: 'output_config.effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], note: 'max و xhigh على الموديلات اللي بتدعمهم بس — لو الموديل رفضهم هيقولك.' };
+  }
+  if (provider === 'gemini') {
+    const hit = GEMINI_LEVELS.find(([re]) => re.test(id));
+    if (!hit) return null;                       // a model whose levels Google does not list for us
+    return { param: 'thinking_level', values: hit[1] };
+  }
+  if (provider === 'groq') {
+    if (!/gpt-oss|qwen|deepseek|reason/i.test(id)) return null;
+    return { param: 'reasoning_effort', values: ['low', 'medium', 'high'] };
+  }
+  if (provider === 'openrouter') {
+    return { param: 'reasoning.effort', values: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] };
+  }
+  return null;                                    // token harbor: not verified, so nothing is offered
+}
+
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // the provider's own counter, where the provider publishes one

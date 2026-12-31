@@ -1239,3 +1239,16 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .keystate .kmsg{display:block;flex:1 0 100%;direction:ltr;text-align:start;color:var(--text-3);
   font-size:10.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:4px 7px;
   overflow:hidden;text-overflow:ellipsis}
+
+/* effort: the provider's own levels, or a plain no */
+.effbox{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface-2)}
+.effbox.off{opacity:.75;background:transparent;border-style:dashed}
+.efflabel{font-size:12.5px;color:var(--text-2);margin-bottom:8px}
+.effchips{display:flex;flex-wrap:wrap;gap:6px}
+.effchip{font-size:12px;padding:6px 11px;border-radius:10px;border:1px solid var(--line-2);background:transparent;color:var(--text-2);cursor:pointer}
+.effchip.sel{background:color-mix(in srgb, var(--accent) 16%, transparent);border-color:color-mix(in srgb, var(--accent) 45%, transparent);color:var(--text);font-weight:600}
+.effwhy{margin-top:6px;font-size:11px;color:var(--text-3);line-height:1.6}
+.effparam{margin-top:8px;font-size:10.5px;color:var(--text-3);direction:ltr;text-align:start;
+  background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:3px 7px;display:inline-block}
+.mrow .eff{display:inline-block;margin-inline-start:6px;padding:1px 6px;border-radius:7px;
+  background:color-mix(in srgb, var(--accent-2) 14%, transparent);color:var(--accent-2);font-size:10.5px;font-weight:600}

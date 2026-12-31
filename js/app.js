@@ -5,7 +5,7 @@ import {
   usedToday, recordUse, setLimit, getLimit, bumpLocal, localWindow, pacificDay,
   FAMILIES, familyOf
 } from './store.js';
-import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage } from './providers.js';
+import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage, effortOf } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 import { putBlob, getBlob, prepareImage, blobToDataUrl, readText, isTextFile, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from './files.js';
 
@@ -2268,7 +2268,7 @@ function openMembers() {
     const srcLine = srcs.length > 1
       ? srcs.map((p) => PROVIDERS[p]?.short || p).join(' + ')
       : (PROVIDERS[m.provider]?.short || m.provider);
-    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}</div>
+    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}${m.effort ? ` <span class="eff">جهد ${esc(m.effort)}</span>` : ''}</div>
       <div class="pv">${esc(srcLine)} · ${esc(m.model)}</div>
       <div class="st ${st.cls}"><span class="dot"></span>${esc(st.text)}</div>`;
     const sw = switchBtn(!m.muted, (on) => {
@@ -2439,6 +2439,41 @@ function openEditMember(mid) {
   }
   creSel.onchange = () => { m.perm.creativity = creSel.value; save(); };
   perms.appendChild(field('أسلوب الرد', creSel));
+
+  // effort: the values the provider itself documents, or a plain "not supported" instead of a dead control
+  const eff = effortOf(m.provider, m.model);
+  const effWrap = el('div', 'effbox');
+  if (!eff) {
+    effWrap.classList.add('off');
+    effWrap.appendChild(el('div', 'efflabel', 'الجهد'));
+    const why = m.provider === 'tokenharbor'
+      ? 'Token Harbor مش منشور عندها باراميتر جهد، فمش بنعرضه بدل ما نعرضه ويتجاهل.'
+      : 'الموديل ده مش من الموديلات اللي المزوّد نشر لها قيم جهد، فمفيش تحكم يتعرض.';
+    effWrap.appendChild(el('div', 'effwhy', why));
+    perms.appendChild(effWrap);
+  } else {
+    effWrap.appendChild(el('div', 'efflabel', 'الجهد'));
+    const chips = el('div', 'effchips');
+    const paint = () => {
+      chips.innerHTML = '';
+      const def = el('button', 'effchip' + (!m.effort ? ' sel' : ''), 'افتراضي الموديل');
+      def.onclick = () => { m.effort = ''; save(); paint(); renderAll(); };
+      chips.appendChild(def);
+      for (const v of eff.values) {
+        const b = el('button', 'effchip' + (m.effort === v ? ' sel' : ''), v);
+        b.onclick = () => { m.effort = v; save(); paint(); renderAll(); };
+        chips.appendChild(b);
+      }
+    };
+    paint();
+    effWrap.appendChild(chips);
+    const param = el('div', 'effparam');
+    param.setAttribute('dir', 'ltr');
+    param.textContent = eff.param;
+    effWrap.appendChild(param);
+    if (eff.note) effWrap.appendChild(el('div', 'effwhy', eff.note));
+    perms.appendChild(effWrap);
+  }
   box.appendChild(perms);
 
   const log = state.selfLog?.[m.id] || [];
