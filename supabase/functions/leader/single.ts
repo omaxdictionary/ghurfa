@@ -148,6 +148,10 @@ Deno.serve(async (req) => {
     // the assistant can hold the room alone and answer in its own words; while it does,
     // the model keeps quiet instead of talking over it
     if (cfgRows[0] && cfgRows[0].auto_reply === false) return json({ skip: true, reason: 'auto reply off' });
+    // a real request gets the assistant's own words, never the model's: the database marks
+    // those on insert, and the model stays quiet on them so he never reads two answers
+    const flagged = await sql`select needs_main from public.messages where id = ${message_id}`;
+    if (flagged[0] && flagged[0].needs_main) return json({ skip: true, reason: 'needs main' });
     // one answer per message, whoever gives it. The assistant writes in its own words in
     // about a second, and a model asked straight away always beats it - so give the
     // assistant a short window to speak first, then look again before the model opens its mouth.
