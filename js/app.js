@@ -229,8 +229,13 @@ function scoreMember(m, text, words) {
 }
 
 // one, two or three members at most, chosen by what the message actually is
+// ready = a saved key, or a claude.ai account behind it
+function memberReady(m) {
+  return !!(m && (m.acctId || hasKey(m.provider)));
+}
+
 function directRoom(text) {
-  const pool = state.members.filter((m) => !m.muted && m.role !== 'moderator' && m.perm?.autoReply !== false && hasKey(m.provider));
+  const pool = state.members.filter((m) => !m.muted && m.role !== 'moderator' && m.perm?.autoReply !== false && memberReady(m));
   if (!pool.length) return [];
   const t = String(text || '');
   const len = t.trim().length;
@@ -1051,7 +1056,7 @@ function failCard(member, kind) {
 }
 
 function coverFor(member) {
-  const pool = state.members.filter((m) => m.id !== member.id && m.role !== 'moderator' && !m.muted && hasKey(m.provider));
+  const pool = state.members.filter((m) => m.id !== member.id && m.role !== 'moderator' && !m.muted && memberReady(m));
   if (!pool.length) return null;
   const other = pool.find((m) => m.provider !== member.provider);
   return other || pool[0];
@@ -1255,15 +1260,120 @@ function modelKey(id) {
 }
 
 function memberBackers(m) {
+  // a claude.ai account is its own member: it never answers on another account's turn
+  if (m.acctId) return [{ provider: m.provider, model: m.model, acctId: m.acctId }];
   const list = Array.isArray(m.backers) && m.backers.length
     ? m.backers
     : [{ provider: m.provider, model: m.model }];
   const out = [];
   for (const b of list) {
     if (!b || !b.provider || !b.model) continue;
-    if (!out.some((x) => x.provider === b.provider && x.model === b.model)) out.push({ provider: b.provider, model: b.model });
+    if (!out.some((x) => x.provider === b.provider && x.model === b.model)) out.push({ provider: b.provider, model: b.model, acctId: b.acctId || null });
   }
   return out;
+}
+
+/* ----- claude.ai accounts, when the browser extension is holding them ----- */
+// Each account is its own member: its own key, its own model list, its own limit,
+// its own errors. It never answers on another account's turn.
+function claudeExt() {
+  const g = window.__ghurfaClaude;
+  return g && typeof g.accounts === 'function' ? g : null;
+}
+
+function claudeKeyFor(id) {
+  const ext = claudeExt();
+  try {
+    const k = ext && typeof ext.keyFor === 'function' ? ext.keyFor(id) : null;
+    if (k) return String(k);
+  } catch { /* the extension can be mid-reload */ }
+  return 'sk-ant-acct-' + id;
+}
+
+// what the extension said is left on the account, said without inventing a number
+function acctLimit(a) {
+  const r = a && a.remaining;
+  if (r == null) return null;
+  if (typeof r === 'number') return { left: r, total: null, frac: null, text: String(r) };
+  if (typeof r === 'object') {
+    const used = Number(r.used ?? r.used_tokens ?? NaN);
+    const total = Number(r.limit ?? r.total ?? r.max ?? NaN);
+    const left = Number(r.remaining ?? r.left ?? NaN);
+    if (Number.isFinite(total) && total > 0) {
+      const l = Number.isFinite(left) ? left : (Number.isFinite(used) ? total - used : NaN);
+      if (Number.isFinite(l)) return { left: l, total, frac: Math.max(0, Math.min(1, l / total)), text: `${Math.round(l)} / ${Math.round(total)}` };
+    }
+    if (Number.isFinite(left)) return { left, total: null, frac: null, text: String(left) };
+    if (r.percent != null && Number.isFinite(Number(r.percent))) {
+      const pct = Math.max(0, Math.min(100, Number(r.percent)));
+      return { left: null, total: 100, frac: pct / 100, text: Math.round(pct) + '%' };
+    }
+  }
+  if (typeof r === 'string' && r.trim()) return { left: null, total: null, frac: null, text: r.trim() };
+  return null;
+}
+
+async function syncClaudeAccounts() {
+  const ext = claudeExt();
+  if (!ext) return false;
+  let list = [];
+  try { list = ext.accounts() || []; } catch { return false; }
+  if (!Array.isArray(list)) return false;
+  let changed = false;
+  const seen = new Set();
+  for (const a of list) {
+    if (!a || a.id == null) continue;
+    const id = String(a.id);
+    seen.add(id);
+    let m = state.members.find((x) => x.acctId === id);
+    if (!m) {
+      m = makeMember({
+        name: a.label || a.email || ('Claude ' + id),
+        provider: 'anthropic', model: '', family: 'claude',
+        color: (FAMILIES.claude || FAMILIES.other).color, auto: true
+      });
+      m.acctId = id;
+      m.key = 'acct:' + id;
+      state.members.push(m);
+      changed = true;
+    }
+    const nice = a.label || a.email || m.name;
+    if (!m.renamed && nice && m.name !== nice) { m.name = nice; changed = true; }
+    const next = { ok: a.ok !== false, remaining: a.remaining ?? null, blockedUntil: a.blockedUntil || 0, when: a.when || 0, email: a.email || '' };
+    if (JSON.stringify(next) !== JSON.stringify(m.acct || {})) { m.acct = next; changed = true; }
+    if (!m.model) {
+      try {
+        const list2 = await liveModels('anthropic', true, id);
+        const first = (list2 || []).find((x) => x.chat !== false && !x.paid);
+        if (first) { m.model = first.id; changed = true; }
+      } catch { /* the account's own error will say why when it answers */ }
+    }
+    if (m.gone) { m.gone = false; changed = true; }
+  }
+  // an account removed in the extension leaves the room; nothing else is touched
+  const leftovers = state.members.filter((m) => m.acctId && !seen.has(m.acctId));
+  if (leftovers.length) {
+    state.members = state.members.filter((m) => !m.acctId || seen.has(m.acctId));
+    changed = true;
+  }
+  if (changed) { save(); renderAll(); }
+  return true;
+}
+
+async function claudeAddCurrent() {
+  const ext = claudeExt();
+  if (!ext || typeof ext.addCurrent !== 'function') { toast('الإضافة من الإضافة نفسها — مش متاحة هنا', 'err'); return; }
+  try { await ext.addCurrent(); } catch (e) { toast(friendlyError(e), 'err'); }
+  await syncClaudeAccounts();
+  toast('اتضاف حساب Claude');
+}
+
+async function claudeRemove(id) {
+  const ext = claudeExt();
+  if (!ext || typeof ext.remove !== 'function') return;
+  try { await ext.remove(id); } catch (e) { toast(friendlyError(e), 'err'); }
+  await syncClaudeAccounts();
+  toast('الحساب اتشال من الغرفة');
 }
 
 // which providers can answer for this member right now
@@ -1325,19 +1435,20 @@ async function syncMembers(providers = PROVIDER_ORDER) {
   return changed;
 }
 
-async function liveModels(provider, force = false) {
-  const cache = state.models[provider];
+async function liveModels(provider, force = false, account = null) {
+  const cacheKey = account ? provider + ':' + account : provider;
+  const cache = state.models[cacheKey];
   if (!force && cache && cache.length) return cache;
-  const key = (state.keys[provider] || '').trim();
+  const key = account ? claudeKeyFor(account) : (state.keys[provider] || '').trim();
   if (!key) return [];
-  const list = await listModels(provider, key);
+  const list = await listModels(provider, key, account || undefined);
   // keep what the provider said about each model: chat or not, paid or free, and why
-  state.models[provider] = list.map((x) => ({
+  state.models[cacheKey] = list.map((x) => ({
     id: x.id, label: x.label || x.id, free: !!x.free,
     chat: x.chat !== false, paid: !!x.paid, why: x.why || ''
   }));
   save();
-  return state.models[provider];
+  return state.models[cacheKey];
 }
 
 async function ensureModel(member) {
@@ -1352,8 +1463,9 @@ async function ensureModel(member) {
   } catch { /* offline: keep what we have and let the request speak */ }
 }
 
-async function attemptReply(member, model, ctx, key, provider) {
+async function attemptReply(member, model, ctx, key, provider, account) {
   const pid = provider || member.provider;
+  const acctId = account || null;
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
     text: '', status: 'streaming', replyTo: ctx.replyTo || null, model,
@@ -1378,6 +1490,8 @@ async function attemptReply(member, model, ctx, key, provider) {
       maxTokens: MAXTOK[member.perm?.length] ?? 2048,
       image: ctx.image || null,
       imageOut: isImageModel(member),
+      effort: member.effort || null,
+      account: acctId,
       meta
     })) {
       bump(20000);
@@ -1453,7 +1567,8 @@ async function attemptReply(member, model, ctx, key, provider) {
 
 
 async function respond(member, opts = {}) {
-  const key = (state.keys[member.provider] || '').trim();
+  // an account member has its own key from the extension; a plain member needs a saved one
+  const key = member.acctId ? claudeKeyFor(member.acctId) : (state.keys[member.provider] || '').trim();
   if (!key) {
     failMember(member, { kind: 'nokey' });
     return false;
@@ -1462,7 +1577,7 @@ async function respond(member, opts = {}) {
 
   // the member is every key that can serve its model. it rests only when none of them
   // can answer: no request, no red line, one line outside the transcript when the round ends
-  const backers = memberBackers(member).filter((b) => hasKey(b.provider) && !blockActive(b.provider, b.model));
+  const backers = memberBackers(member).filter((b) => (b.acctId || hasKey(b.provider)) && !blockActive(b.provider, b.model));
   if (!backers.length) {
     roundResting.add(member.id);
     return false;
@@ -1505,8 +1620,10 @@ async function respond(member, opts = {}) {
 
   let last = null;
   for (const b of backers) {
-    for (const key of keysFor(b.provider)) {
-      const res = await attemptReply(member, b.model, { messages, replyTo: opts.replyTo, image }, key, b.provider);
+    // an account answers with its own key; a plain provider uses the saved ones
+    const keys = b.acctId ? [claudeKeyFor(b.acctId)] : keysFor(b.provider);
+    for (const key of keys) {
+      const res = await attemptReply(member, b.model, { messages, replyTo: opts.replyTo, image }, key, b.provider, b.acctId || member.acctId || null);
       if (res.ok) {
         // whichever backer answered goes on the record, so usage and state stay true
         if (member.provider !== b.provider || member.model !== b.model) {
@@ -1704,7 +1821,7 @@ async function sendUser() {
     if (m && m.muted) toast(`${m.name} مكتوم — فكّه من الأعضاء الأول`);
   }
   if (!targets.length) {
-    const anyKey = state.members.some((m) => hasKey(m.provider));
+    const anyKey = state.members.some((m) => memberReady(m));
     toast(anyKey ? 'مفيش عضو فاضي يرد — الكل مكتوم' : 'محتاج تحط مفتاح الأول من الإعدادات', 'err');
     if (!anyKey) openSettings();
     return;
@@ -1942,6 +2059,12 @@ async function boot() {
   if (state.members.length === 0 || PROVIDER_ORDER.some((pid) => hasKey(pid))) {
     syncMembers().catch(() => {});
   }
+  // the extension's accounts join the room, and follow it while it is open
+  if (claudeExt()) {
+    syncClaudeAccounts().catch(() => {});
+    setInterval(() => { if (!document.hidden) syncClaudeAccounts().catch(() => {}); }, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncClaudeAccounts().catch(() => {}); });
+  }
 
   const params = new URLSearchParams(location.search);
   if (params.get('go') === 'members') setTimeout(openMembers, 200);
@@ -2029,6 +2152,15 @@ function providerBadge(m) {
 
 /* ----- members list: one screen, sorted the way he asked ----- */
 function memberState(m) {
+  if (m.acct) {
+    const a = m.acct;
+    if (a.blockedUntil && Date.now() < a.blockedUntil) return { cls: 'bad', text: 'واقف لحد ' + clockOf(a.blockedUntil) };
+    if (a.ok === false) return { cls: 'bad', text: 'الحساب مش شغال دلوقتي' };
+    const lim = acctLimit(a);
+    if (lim && lim.frac != null && lim.frac <= 0) return { cls: 'bad', text: 'خلص الحد' };
+    if (lim) return { cls: 'ok', text: 'شغال · فاضل ' + lim.text };
+    return { cls: 'ok', text: 'شغال' };
+  }
   if (m.gone) return { cls: 'bad', text: 'الموديل مش على حسابك' };
   const b = blockedOf(m.provider, m.model);
   if (b) return { cls: 'bad', text: b.status === 402 ? 'المزود قال المفتاح مش فيه رصيد' : 'خلص الحد النهاردة' };
@@ -2268,9 +2400,20 @@ function openMembers() {
     const srcLine = srcs.length > 1
       ? srcs.map((p) => PROVIDERS[p]?.short || p).join(' + ')
       : (PROVIDERS[m.provider]?.short || m.provider);
-    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}${m.effort ? ` <span class="eff">جهد ${esc(m.effort)}</span>` : ''}</div>
-      <div class="pv">${esc(srcLine)} · ${esc(m.model)}</div>
+    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}${m.effort ? ` <span class="eff">جهد ${esc(m.effort)}</span>` : ''}${m.acctId ? ' <span class="acct">حساب Claude</span>' : ''}</div>
+      <div class="pv">${esc(srcLine)} · ${esc(m.model || 'بيقرا موديلات الحساب…')}</div>
       <div class="st ${st.cls}"><span class="dot"></span>${esc(st.text)}</div>`;
+    const lim = m.acct ? acctLimit(m.acct) : null;
+    if (lim && lim.frac != null) {
+      const bar = el('div', 'limbar');
+      const fill = el('div', 'limfill');
+      fill.style.width = Math.round(lim.frac * 100) + '%';
+      bar.appendChild(fill);
+      mid.appendChild(bar);
+      mid.appendChild(el('div', 'limtxt', 'فاضل ' + lim.text + (m.acct.blockedUntil && m.acct.blockedUntil > Date.now() ? ' · يرجع ' + clockOf(m.acct.blockedUntil) : '')));
+    } else if (lim) {
+      mid.appendChild(el('div', 'limtxt', 'فاضل ' + lim.text));
+    }
     const sw = switchBtn(!m.muted, (on) => {
       m.muted = !on;
       save();
@@ -2344,9 +2487,21 @@ function openEditMember(mid) {
   av.style.width = '46px'; av.style.height = '46px'; av.style.fontSize = '18px';
   head.appendChild(av);
   const htxt = el('div', 'grow');
-  htxt.innerHTML = `<div style="font-weight:600">${esc(m.name)}</div><div class="sub">${esc(PROVIDERS[m.provider]?.name || m.provider)}</div>`;
+  htxt.innerHTML = `<div style="font-weight:600">${esc(m.name)}</div><div class="sub">${esc(PROVIDERS[m.provider]?.name || m.provider)}${m.acctId ? ' · حساب على إضافة Claude' : ''}</div>`;
   head.appendChild(htxt);
   box.appendChild(head);
+  if (m.acctId) {
+    const accCard = el('div', 'card');
+    accCard.appendChild(el('h3', null, 'الحساب'));
+    const a = m.acct || {};
+    accCard.appendChild(el('p', null, (a.email || 'من غير إيميل معروف') + ' — كل حساب في الغرفة بياخد دوره لوحده، ومش بيستلف دور حساب تاني.'));
+    if (claudeExt()) {
+      const rm = el('button', 'btn sm', 'شيل الحساب من الإضافة');
+      rm.onclick = () => claudeRemove(m.acctId);
+      accCard.appendChild(rm);
+    }
+    box.appendChild(accCard);
+  }
 
   const nameIn = el('input', 'input');
   nameIn.value = m.name;
@@ -3599,6 +3754,34 @@ function openSettings(focusProvider) {
   }));
   moodCard.appendChild(strictRow);
   box.appendChild(moodCard);
+
+  if (claudeExt()) {
+    const accCard = el('div', 'card');
+    accCard.appendChild(el('h3', null, 'حسابات Claude'));
+    accCard.appendChild(el('p', null, 'الإضافة اللي على الجهاز بتحمل حسابات claude.ai، وكل حساب بيظهر عضو لوحده في الغرفة.'));
+    const addBtn = el('button', 'btn sm block', 'ضيف الحساب اللي فاتح دلوقتي');
+    addBtn.onclick = () => claudeAddCurrent();
+    accCard.appendChild(addBtn);
+    const listBox = el('div');
+    const paintAcc = () => {
+      listBox.innerHTML = '';
+      const accs = state.members.filter((m) => m.acctId);
+      if (!accs.length) { listBox.appendChild(el('div', 'hintline', 'مفيش حساب متضاف من الإضافة لسه.')); return; }
+      for (const m of accs) {
+        const row = el('div', 'row between');
+        row.style.marginTop = '8px';
+        row.appendChild(el('span', 'hintline', m.name));
+        const rm = el('button', 'btn sm', 'شيل');
+        rm.onclick = () => { claudeRemove(m.acctId); setTimeout(paintAcc, 300); };
+        row.appendChild(rm);
+        listBox.appendChild(row);
+      }
+    };
+    paintAcc();
+    accCard.appendChild(listBox);
+    accCard.style.marginBottom = '16px';
+    box.appendChild(accCard);
+  }
 
   const keysCard = el('div', 'card');
   keysCard.appendChild(el('h3', null, 'المفاتيح'));

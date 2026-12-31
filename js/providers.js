@@ -169,7 +169,7 @@ export const PROVIDERS = {
       });
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image, imageOut }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image, imageOut, effort }) {
       const contents = [];
       for (const m of messages) {
         const role = m.role === 'assistant' ? 'model' : 'user';
@@ -187,6 +187,8 @@ export const PROVIDERS = {
       const gen = { temperature, topP: 0.95 };
       if (imageOut) gen.responseModalities = ['TEXT', 'IMAGE'];
       else gen.maxOutputTokens = maxTokens;
+      // only when the member has a level the provider documents for this model
+      if (effort) gen.thinkingConfig = { thinkingLevel: effort };
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -254,12 +256,14 @@ export const PROVIDERS = {
       });
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image, effort }) {
+      const body = oaiBody(model, system, messages, temperature, maxTokens, image);
+      if (effort) body.reasoning_effort = effort;
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens, image))
+        body: JSON.stringify(body)
       });
       if (!res.ok) await throwFor(res);
       if (meta) meta.rate = readRate(res.headers);
@@ -314,7 +318,9 @@ export const PROVIDERS = {
       });
       return out.sort((a, b) => Number(b.chat && !b.paid) - Number(a.chat && !a.paid) || a.label.localeCompare(b.label));
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image, effort }) {
+      const body = oaiBody(model, system, messages, temperature, maxTokens, image);
+      if (effort) body.reasoning = { effort };
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal,
@@ -324,7 +330,7 @@ export const PROVIDERS = {
           'HTTP-Referer': location.origin,
           'X-Title': 'Ghurfa'
         },
-        body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens, image))
+        body: JSON.stringify(body)
       });
       if (!res.ok) await throwFor(res);
       if (meta) meta.rate = readRate(res.headers);
@@ -414,22 +420,23 @@ export const PROVIDERS = {
       const j = await res.json();
       return { ok: true, detail: `المفتاح شغال — ${(j.data || []).length} موديل متاح` };
     },
-    async listModels(key) {
-      const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key) });
+    async listModels(key, account) {
+      const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key, account) });
       if (!res.ok) await throwFor(res);
       const j = await res.json();
       return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id, chat: true, why: '' }));
     },
-    async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta, image }) {
+    async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta, image, effort, account }) {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         signal,
-        headers: { ...apiHeaders(key), 'Content-Type': 'application/json' },
+        headers: { ...apiHeaders(key, account), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
           max_tokens: maxTokens,
           system: system || undefined,
           stream: true,
+          output_config: effort ? { effort } : undefined,
           messages: messages.map((m, i) => {
             const last = i === messages.length - 1 && image && m.role !== 'assistant';
             if (!last) return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content };
@@ -459,12 +466,15 @@ export const PROVIDERS = {
   }
 };
 
-function apiHeaders(key) {
-  return {
+function apiHeaders(key, account) {
+  const h = {
     'x-api-key': key,
     'anthropic-version': '2023-06-01',
     'anthropic-dangerous-direct-browser-access': 'true'
   };
+  // the extension reads this to know which claude.ai account the turn belongs to
+  if (account) h['x-ghurfa-account'] = String(account);
+  return h;
 }
 
 // what each provider will actually tell us about remaining quota, checked 2025-12-31
@@ -598,17 +608,17 @@ export async function testKey(provider, key) {
   }
 }
 
-export async function listModels(provider, key) {
+export async function listModels(provider, key, account) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
   if (!key) throw new Error('محتاج المفتاح الأول');
-  return p.listModels(key);
+  return p.listModels(key, account);
 }
 
-export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut }) {
+export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut, effort, account }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut });
+  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut, effort, account });
 }
 
 export function friendlyError(e) {

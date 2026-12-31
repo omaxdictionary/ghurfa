@@ -1252,3 +1252,10 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
   background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:3px 7px;display:inline-block}
 .mrow .eff{display:inline-block;margin-inline-start:6px;padding:1px 6px;border-radius:7px;
   background:color-mix(in srgb, var(--accent-2) 14%, transparent);color:var(--accent-2);font-size:10.5px;font-weight:600}
+
+/* a claude.ai account is its own member, with its own limit */
+.mrow .acct{display:inline-block;margin-inline-start:6px;padding:1px 6px;border-radius:7px;
+  background:color-mix(in srgb, #D97757 16%, transparent);color:#D97757;font-size:10.5px;font-weight:600}
+.limbar{height:5px;border-radius:3px;background:var(--surface-3);margin-top:7px;overflow:hidden}
+.limfill{height:100%;background:var(--accent);border-radius:3px}
+.limtxt{margin-top:4px;font-size:10.5px;color:var(--text-3)}
