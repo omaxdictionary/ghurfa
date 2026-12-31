@@ -72,17 +72,16 @@ log('after-send', replies);
 log('msgCount', replies.length);
 await page.screenshot({ path: '/tmp/shot-dark-chat.png' });
 
-// open members sheet and mute لاما
+// open the members screen and mute the second member
 await page.click('#btnMembers');
-await sleep(500);
+await sleep(600);
 await page.screenshot({ path: '/tmp/shot-members.png' });
-const rows = await page.$$('.member-row');
+const rows = await page.$$('.mrow');
 log('memberRows', rows.length);
-// second row = لاما (after the supervision card)
-const switches = await page.$$('.member-row .switch');
+const switches = await page.$$('.mrow .switch');
 if (switches[1]) { await switches[1].click(); await sleep(300); }
 log('mutedAfterToggle', await page.evaluate(() => JSON.parse(localStorage.getItem('ghurfa.state.v1')).members.map((m) => [m.name, m.muted])));
-await page.click('#sheetClose');
+await page.click('.screenview .sv-head .icon-btn');
 await sleep(400);
 
 // send again: only unmuted should reply
@@ -95,24 +94,28 @@ log('replyDeltaWhenMuted', after - before);
 const names2 = await page.$$eval('.msg .name', (n) => n.map((x) => x.textContent));
 log('lastNames', names2.slice(-4));
 
-// moderator review
+// moderator review: supervision card in the members screen (moderator is picked by hand for now)
 await page.evaluate(() => {
   const s = JSON.parse(localStorage.getItem('ghurfa.state.v1'));
   s.supervision.on = true;
-  const mod = s.members.find((m) => m.role === 'moderator');
-  mod.muted = false;
+  if (!s.members.some((m) => m.role === 'moderator')) s.members[0].role = 'moderator';
   localStorage.setItem('ghurfa.state.v1', JSON.stringify(s));
 });
 await page.reload({ waitUntil: 'networkidle2' });
 await sleep(600);
 await page.click('#btnMembers');
 await sleep(400);
-const btns = await page.$$('.card button');
-for (const b of btns) { const t = await b.evaluate((x) => x.textContent); if (t.includes('راجع الغرفة')) { await b.click(); break; } }
-await sleep(1800);
+const hasCard = await page.$('.msup');
+log('supervisionCard', !!hasCard);
+let reviewClicked = false;
+const btns = await page.$$('.msup button');
+for (const b of btns) { const t = await b.evaluate((x) => x.textContent); if (t.includes('راجع الغرفة')) { await b.click(); reviewClicked = true; break; } }
+await sleep(1500);
+log('reviewClicked', reviewClicked);
 log('moderation', await page.evaluate(() => {
   const s = JSON.parse(localStorage.getItem('ghurfa.state.v1'));
-  return { lamasMuted: s.members.find((m) => m.name === 'لاما')?.muted, notices: s.messages.filter((m) => m.role === 'notice').map((n) => n.title) };
+  return { messages: s.messages.length, notices: s.messages.filter((m) => m.role === 'notice').length,
+           faillines: document.querySelectorAll('.failline').length };
 }));
 await page.screenshot({ path: '/tmp/shot-moderation.png' });
 

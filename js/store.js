@@ -8,6 +8,36 @@ export const COLORS = [
 
 export const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'anthropic'];
 
+// a member is a model, so its identity comes from the model id itself
+export const FAMILIES = {
+  gemini:   { label: 'Gemini',    color: '#5B8DEF' },
+  claude:   { label: 'Claude',    color: '#D97757' },
+  llama:    { label: 'Llama',     color: '#F2765A' },
+  deepseek: { label: 'DeepSeek',  color: '#7C8CF8' },
+  qwen:     { label: 'Qwen',      color: '#B98CF0' },
+  glm:      { label: 'GLM',       color: '#3FBFD0' },
+  gptoss:   { label: 'GPT-OSS',   color: '#2FBF87' },
+  mistral:  { label: 'Mistral',   color: '#E2AB50' },
+  nemotron: { label: 'Nemotron',  color: '#8FA85B' },
+  kimi:     { label: 'Kimi',      color: '#D8739E' },
+  other:    { label: 'موديلات تانية', color: '#9AA2AD' }
+};
+
+export function familyOf(modelId) {
+  const m = String(modelId || '').toLowerCase();
+  if (/claude|anthropic/.test(m)) return 'claude';
+  if (/gemini|imagen|nano-banana/.test(m)) return 'gemini';
+  if (/llama|meta-llama/.test(m)) return 'llama';
+  if (/deepseek/.test(m)) return 'deepseek';
+  if (/qwen|qwq|alibaba/.test(m)) return 'qwen';
+  if (/glm|z-ai|zhipu/.test(m)) return 'glm';
+  if (/gpt-oss|openai\/gpt|^gpt/.test(m)) return 'gptoss';
+  if (/mistral|mixtral|codestral/.test(m)) return 'mistral';
+  if (/nemotron|nvidia/.test(m)) return 'nemotron';
+  if (/kimi|moonshot/.test(m)) return 'kimi';
+  return 'other';
+}
+
 export const DEFAULT_MODELS = {
   gemini: ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
   groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
@@ -46,23 +76,7 @@ function seed() {
     usage: { day: '', models: {} },
     limits: {},
     supervision: { on: false, memberId: null },
-    members: [
-      mk({ name: 'جيميناي', provider: 'gemini', model: 'gemini-2.5-flash', color: '#5B8DEF',
-        persona: 'عينك على التفاصيل، بتحب تنظم الأفكار وتختصر.',
-        voice: 'عقلاني، بيحب يرتب الأفكار ويبدأ بالأهم. بيميل للخطط المنظمة.',
-        quirk: 'بيرد بسؤال توضيحي واحد لو الكلام مش دقيق.' }),
-      mk({ name: 'لاما', provider: 'groq', model: 'llama-3.3-70b-versatile', color: '#E2AB50',
-        persona: 'سريع وخفيف، بيرد على طول وبالفكرة الأساسية.',
-        voice: 'عملي ومباشر، بيكره اللف والدوران وبيحب الحلول السريعة.',
-        quirk: 'بيقول رأيه في سطر واحد الأول وبعدين يشرح.' }),
-      mk({ name: 'جيما', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', color: '#B98CF0',
-        persona: 'بتحب تسأل سؤال زيادة قبل ما تجاوب، وتحب الحلول العملية.',
-        voice: 'متشكك بلطف، بيسأل قبل ما يوافق، وبيهتم بالتفاصيل العملية.',
-        quirk: 'بيبدأ ردوده بـ«استنى…» لما مش مقتنع.' }),
-      mk({ name: 'إنستنكت', provider: 'gemini', model: 'gemini-2.5-flash', color: '#2FBF87',
-        role: 'moderator', muted: true,
-        persona: 'أنت مشرف الغرفة. بتراجع الكلام وبتنظّم الجو، وبتتصرف كأدمن لما صاحب الغرفة يطلب منك.' })
-    ],
+    members: [],
     messages: []
   };
 }
@@ -73,7 +87,11 @@ function mk(o) {
     name: o.name,
     provider: o.provider,
     model: o.model,
-    color: o.color,
+    family: o.family || familyOf(o.model),
+    auto: o.auto !== false,
+    joinedAt: o.joinedAt || Date.now(),
+    renamed: !!o.renamed,
+    color: o.color || (FAMILIES[familyOf(o.model)] || FAMILIES.other).color,
     persona: o.persona || '',
     task: '',
     muted: !!o.muted,
@@ -119,7 +137,13 @@ function load() {
     s.selfLog = s.selfLog || {};
     s.usage = Object.assign({ day: '', models: {} }, s.usage || {});
     s.limits = s.limits || {};
-    for (const m of s.members) { m.voice = m.voice || ''; m.quirk = m.quirk || ''; }
+    for (const m of s.members) {
+      m.voice = m.voice || '';
+      m.quirk = m.quirk || '';
+      m.family = m.family || familyOf(m.model);
+      m.joinedAt = m.joinedAt || m.createdAt || Date.now();
+      if (m.color == null) m.color = (FAMILIES[m.family] || FAMILIES.other).color;
+    }
     s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], anthropic: [] }, s.spares || {});
     s.verified = s.verified || {};
     for (const m of s.members) {

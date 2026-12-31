@@ -155,11 +155,16 @@ export const PROVIDERS = {
         const id = String(m.name || '').replace(/^models\//, '');
         const label = String(m.displayName || id).replace(/^models\//, '');
         const canGenerate = (m.supportedGenerationMethods || []).includes('generateContent');
-        const media = /embedding|aqa|imagen|veo|tts|image|audio|live/i.test(id);
+        // an image model answers through generateContent too — it is a member like any other,
+        // it just draws instead of talking
+        const image = /image|imagen|nano-banana/i.test(id);
+        const notChat = /embedding|aqa|veo|tts|audio|live/i.test(id);
         return {
-          id, label,
-          chat: canGenerate && !media,
-          why: !canGenerate ? 'مش شات — مش بيدعم generateContent' : (media ? 'توليد صور أو صوت أو إمبيدنج' : '')
+          id, label, image,
+          chat: canGenerate && !notChat,
+          why: !canGenerate ? 'مش شات — مش بيدعم generateContent'
+            : notChat ? 'توليد صوت أو فيديو أو إمبيدنج'
+            : image ? 'بيرسم صور' : ''
         };
       });
       return sortModels(out);

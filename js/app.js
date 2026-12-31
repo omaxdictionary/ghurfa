@@ -2,7 +2,8 @@
 import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
   hasKey, keysFor, addMessage, findMessage, formatTime, formatDay, resetAll,
-  usedToday, recordUse, setLimit, getLimit, bumpLocal, localWindow, pacificDay
+  usedToday, recordUse, setLimit, getLimit, bumpLocal, localWindow, pacificDay,
+  FAMILIES, familyOf
 } from './store.js';
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
@@ -317,6 +318,49 @@ async function takeFile(file) {
   }
 }
 
+function openAvatarPicker() {
+  const box = el('div');
+  for (const [ic, title, sub, kind] of [
+    [ICON.camera, 'الكاميرا', 'صوّر دلوقتي', 'camera'],
+    [ICON.image, 'معرض الصور', 'اختار صورة من جهازك', 'gallery']
+  ]) {
+    const b = el('button', 'btn block attrow');
+    b.innerHTML = `<span class="attrow-ic">${ic}</span><span class="attrow-t"><b>${esc(title)}</b><em>${esc(sub)}</em></span>`;
+    b.onclick = () => { closeSheet(); setTimeout(() => pickAvatarFile(kind), 180); };
+    box.appendChild(b);
+  }
+  if (state.owner.avatarId) {
+    const rm = el('button', 'btn sm block', 'شيل الصورة');
+    rm.style.marginTop = '10px';
+    rm.onclick = () => {
+      state.owner.avatarId = null;
+      save(true);
+      closeSheet();
+      renderAll();
+      openSettings();
+      toast('الصورة اتشالت');
+    };
+    box.appendChild(rm);
+  }
+  box.appendChild(el('div', 'uqnote', 'الصورة بتتصغّر على جهازك قبل ما تتحفظ، ومش بتترفع على أي سيرفر.'));
+  openSheet('صورتك', box);
+}
+
+function pickAvatarFile(kind) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  if (kind === 'camera') inp.setAttribute('capture', 'user');
+  inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (f) await setOwnerAvatar(f);
+  };
+  inp.click();
+}
+
 function openAttach() {
   const box = el('div');
   const rows = [
@@ -414,6 +458,37 @@ function avatar(m, size) {
   if (size) { s.style.width = size + 'px'; s.style.height = size + 'px'; }
   return s;
 }
+// the owner's own picture, when he sets one
+function ownerAvatar(size) {
+  const s = el('span', 'av owner');
+  s.style.setProperty('--c', 'var(--accent)');
+  if (size) { s.style.width = size + 'px'; s.style.height = size + 'px'; }
+  if (state.owner.avatarId) {
+    const img = el('img');
+    img.alt = state.owner.name || 'أنا';
+    s.appendChild(img);
+    getBlob(state.owner.avatarId).then((b) => { if (b) img.src = URL.createObjectURL(b); }).catch(() => {});
+  } else {
+    s.textContent = initial(state.owner.name || 'أنا');
+  }
+  return s;
+}
+
+async function setOwnerAvatar(file) {
+  try {
+    const prep = await prepareImage(file);
+    const fid = 'owner-avatar';
+    await putBlob(fid, prep.blob);
+    state.owner.avatarId = fid;
+    save(true);
+    renderAll();
+    openSettings();
+    toast('صورتك اتغيرت');
+  } catch (e) {
+    toast((e && e.message) || 'مش قادر أجهز الصورة', 'err');
+  }
+}
+
 function toast(text, kind) {
   const t = el('div', 'toast' + (kind === 'err' ? ' err' : ''), esc(text));
   dom.toasts.appendChild(t);
@@ -443,17 +518,33 @@ function renderHeader() {
 
 function renderStrip() {
   dom.strip.innerHTML = '';
-  for (const m of state.members) {
+  // who spoke last comes first; the rest live behind the count
+  const recent = [];
+  for (const m of [...state.messages].reverse()) {
+    if (m.memberId && !recent.includes(m.memberId)) recent.push(m.memberId);
+  }
+  const ordered = [...state.members].sort((a, b) => {
+    const ia = recent.indexOf(a.id);
+    const ib = recent.indexOf(b.id);
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+  });
+  const shown = ordered.slice(0, 4);
+  for (const m of shown) {
     const chip = el('button', 'chip' + (m.muted ? ' muted' : ' on'));
     chip.style.setProperty('--c', m.color);
     chip.append(avatar(m), el('span', null, esc(m.name)));
     if (m.role === 'moderator') chip.append(el('span', 'tag', 'مشرف'));
-    chip.onclick = () => openMemberSheet(m.id);
+    chip.onclick = () => openEditMember(m.id);
     dom.strip.appendChild(chip);
   }
-  const add = el('button', 'chip add', ICON.plus + '<span>عضو</span>');
-  add.onclick = openAddMember;
-  dom.strip.appendChild(add);
+  if (state.members.length > shown.length) {
+    const more = el('button', 'chip add', `+${state.members.length - shown.length}`);
+    more.onclick = openMembers;
+    dom.strip.appendChild(more);
+  }
+  const all = el('button', 'chip add', 'الأعضاء');
+  all.onclick = openMembers;
+  dom.strip.appendChild(all);
 }
 
 /* ---------- messages ---------- */
@@ -480,8 +571,7 @@ function msgNode(m) {
 
   let av;
   if (mine) {
-    av = el('span', 'av', esc(initial(state.owner.name || 'أنا')));
-    av.style.setProperty('--c', 'var(--accent)');
+    av = ownerAvatar();
   } else if (member) {
     av = avatar(member);
   } else {
@@ -985,38 +1075,17 @@ function failMember(member, info) {
 
 function failNode(m) {
   const f = m.fail || {};
-  const wrap = el('div', 'fail');
-  const head = el('div', 'fail-head');
-  head.innerHTML = '<span class="fd"></span>' + esc(f.head || 'مردش');
-  wrap.appendChild(head);
-  wrap.appendChild(el('div', 'fail-line', esc(f.line || '')));
-  if (f.tail) wrap.appendChild(el('div', 'fail-tail', esc(f.tail)));
-
-  const act = el('div', 'fail-act');
-  if (f.action === 'settings') {
-    const b = el('button', 'btn sm', 'افتح الإعدادات');
-    b.onclick = () => openSettings(m.memberId ? memberById(m.memberId)?.provider : null);
-    act.appendChild(b);
-  } else if (f.cover && !f.accepted) {
-    const c = memberById(f.cover);
-    if (c) {
-      act.appendChild(el('span', null, `${c.name} يقدر يرد مكانه`));
-      const b = el('button', 'btn sm', 'خليه يرد');
-      b.onclick = () => {
-        f.accepted = true;
-        save(true);
-        renderAll();
-        typingSet = new Set([c.id]);
-        renderTyping();
-        respond(c, {}).then(() => { typingSet.clear(); renderTyping(); });
-      };
-      act.appendChild(b);
-    }
-  } else if (f.accepted) {
-    const c = memberById(f.cover);
-    act.appendChild(el('span', null, `${c ? c.name : 'عضو'} بيرد مكانه…`));
-  }
-  if (act.childNodes.length) wrap.appendChild(act);
+  const wrap = el('div', 'failline');
+  const txt = el('span', 'ftxt');
+  const who = el('b', null, esc(m.name || 'عضو'));
+  txt.append(who, document.createTextNode(' — ' + String(f.line || f.head || 'مردش').trim()));
+  const x = el('button', 'fx', '×');
+  x.setAttribute('aria-label', 'امسح السطر');
+  x.onclick = () => {
+    const i = state.messages.findIndex((y) => y.id === m.id);
+    if (i >= 0) { state.messages.splice(i, 1); save(true); renderMessages(); }
+  };
+  wrap.append(el('span', 'fdot'), txt, x);
   return wrap;
 }
 
@@ -1167,13 +1236,58 @@ function drainStream(msg) {
   });
 }
 
+// what a model calls itself, from the account's own list when we have it
+function modelLabelOf(provider, model) {
+  const hit = (state.models[provider] || []).find((x) => x.id === model);
+  return (hit && hit.label) || prettyModelName(model);
+}
+
+// every chat model on every saved key becomes a member, named by the model itself.
+// no invented people, no hand-adding fifteen models.
+async function syncMembers(providers = PROVIDER_ORDER) {
+  let changed = false;
+  for (const pid of providers) {
+    if (!hasKey(pid)) continue;
+    let list = [];
+    try { list = await liveModels(pid, true); } catch { continue; }
+    if (!list || !list.length) continue;
+    const usable = list.filter((x) => x.chat !== false && !x.paid);
+    const seen = new Set(usable.map((x) => x.id));
+    for (const it of usable) {
+      const name = it.label || prettyModelName(it.id);
+      const existing = state.members.find((m) => m.provider === pid && m.model === it.id);
+      if (existing) {
+        existing.gone = false;
+        if (!existing.renamed && existing.name !== name) { existing.name = name; changed = true; }
+        if (!existing.family) existing.family = familyOf(it.id);
+        continue;
+      }
+      const fam = familyOf(it.id);
+      state.members.push(makeMember({
+        name, provider: pid, model: it.id, family: fam,
+        color: (FAMILIES[fam] || FAMILIES.other).color, auto: true
+      }));
+      changed = true;
+    }
+    for (const m of state.members) {
+      if (m.provider === pid && !seen.has(m.model) && !m.gone) { m.gone = true; changed = true; }
+    }
+  }
+  if (changed) { save(); renderAll(); }
+  return changed;
+}
+
 async function liveModels(provider, force = false) {
   const cache = state.models[provider];
   if (!force && cache && cache.length) return cache;
   const key = (state.keys[provider] || '').trim();
   if (!key) return [];
   const list = await listModels(provider, key);
-  state.models[provider] = list.map((x) => ({ id: x.id, label: x.label || x.id, free: !!x.free }));
+  // keep what the provider said about each model: chat or not, paid or free, and why
+  state.models[provider] = list.map((x) => ({
+    id: x.id, label: x.label || x.id, free: !!x.free,
+    chat: x.chat !== false, paid: !!x.paid, why: x.why || ''
+  }));
   save();
   return state.models[provider];
 }
@@ -1182,14 +1296,11 @@ async function ensureModel(member) {
   try {
     const list = await liveModels(member.provider);
     if (!list || !list.length) return;
-    const ok = list.filter((x) => x.chat !== false && !x.paid);
-    if (!ok.length) return;
-    if (!list.some((x) => x.id === member.model)) {
-      const old = member.model;
-      member.model = ok[0].id;
-      save();
-      pushNotice(`موديل ${member.name} اتغيّر`, `${old} مش متاح على حسابك — بقى ${member.model}.`);
-    }
+    if (list.some((x) => x.id === member.model)) { member.gone = false; return; }
+    // the model is not on this account any more: say so on the member, do not quietly
+    // turn it into some other model and do not write a notice about it
+    member.gone = true;
+    save();
   } catch { /* offline: keep what we have and let the request speak */ }
 }
 
@@ -1289,7 +1400,10 @@ async function modelFallback(member, res, attempt) {
   const ok = list.filter((x) => x.chat !== false && !x.paid);
   const pool = member.provider === 'openrouter' ? ok.filter((x) => x.free !== false) : ok;
   const usable = pool.length ? pool : ok;
-  const next = usable.find((x) => x.id !== member.model);
+  // only within the same family, and only to a model that really exists on this key
+  const fam = member.family || familyOf(member.model);
+  const sameFamily = usable.filter((x) => familyOf(x.id) === fam && x.id !== member.model);
+  const next = sameFamily[0];
   return next ? next.id : null;
 }
 
@@ -1349,20 +1463,11 @@ async function respond(member, opts = {}) {
       continue;
     }
     if (res.ok) { buildRoomMemory(); logSelf(member, res.text || ''); return true; }
-    const next = await modelFallback(member, res, attempt);
-    if (!next || next === model) {
-      // a failure with no category of its own (a safety stop, a refusal, a network error)
-      // keeps the message on screen with the provider's own words instead of a generic card
-      if (!res.kind || res.kind === 'other') return true;
-      failMember(member, { kind: res.kind, model, msgId: res.msgId });
-      return true;
-    }
-    const i = state.messages.findIndex((m) => m.id === res.msgId);
-    if (i >= 0) state.messages.splice(i, 1);
-    member.model = next;
-    save();
-    pushNotice(`غيّرت موديل ${member.name}`, `${model} مش نافع (${res.error}) — بجرّب ${next}.`);
-    model = next;
+    // a failure with no category of its own (a safety stop, a refusal, a network error)
+    // keeps the message on screen with the provider's own words instead of a generic card
+    if (!res.kind || res.kind === 'other') return true;
+    failMember(member, { kind: res.kind, model, msgId: res.msgId, error: res.error });
+    return true;
   }
   renderAll();
   return true;
@@ -1691,6 +1796,10 @@ async function boot() {
   renderReplyBar();
   autoGrow();
 
+  if (state.members.length === 0 || PROVIDER_ORDER.some((pid) => hasKey(pid))) {
+    syncMembers().catch(() => {});
+  }
+
   const params = new URLSearchParams(location.search);
   if (params.get('go') === 'members') setTimeout(openMembers, 200);
 
@@ -1721,9 +1830,12 @@ function openSheet(title, node) {
   });
 }
 function closeSheet() {
+  const openedAt = sheetOpenedAt;
   dom.scrim.classList.remove('in');
   dom.sheet.classList.remove('in');
   setTimeout(() => {
+    // a sheet opened in the meantime owns the body now: do not wipe it
+    if (sheetOpenedAt !== openedAt) return;
     dom.scrim.hidden = true;
     dom.sheet.hidden = true;
     dom.sheetBody.innerHTML = '';
@@ -1756,21 +1868,58 @@ function providerBadge(m) {
   return `<span class="pdot" style="--c:${p ? p.color : '#888'};display:inline-block;width:7px;height:7px;border-radius:50%;background:${p ? p.color : '#888'}"></span>`;
 }
 
-/* ----- members list ----- */
-function openMembers() {
-  const box = el('div');
-  const mod = state.members.find((m) => m.role === 'moderator');
+/* ----- members list: one screen, sorted the way he asked ----- */
+function memberState(m) {
+  if (m.gone) return { cls: 'bad', text: 'الموديل مش على حسابك' };
+  const b = blockedOf(m.provider, m.model);
+  if (b) return { cls: 'bad', text: b.status === 402 ? 'المزود قال المفتاح مش فيه رصيد' : 'خلص الحد النهاردة' };
+  if (m.muted) return { cls: 'off', text: 'مكتوم — مش بيرد' };
+  const n = usedToday(m.provider, m.model);
+  return { cls: 'ok', text: n ? `شغال · ${n} رسالة النهاردة` : 'شغال' };
+}
 
-  const card = el('div', 'card');
-  card.appendChild(el('h3', null, 'الإشراف'));
-  card.appendChild(el('p', null, 'المشرف بيقدر يكتم عضو أو يكلّفه بمهمة، بصلاحية الأدمن اللي معاك. متشغّلش لو مش عايزه يتدخل.'));
+function openScreen(title, node, onClose) {
+  closeScreen();
+  const wrap = el('div', 'screenview');
+  const head = el('div', 'sv-head');
+  const back = el('button', 'icon-btn ghost');
+  back.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+  back.onclick = () => { closeScreen(); if (onClose) onClose(); };
+  const h = el('div', 'grow');
+  h.appendChild(el('h2', null, esc(title)));
+  head.append(back, h);
+  wrap.append(head, node);
+  document.body.appendChild(wrap);
+  document.body.classList.add('screen-open');
+  requestAnimationFrame(() => wrap.classList.add('in'));
+  return wrap;
+}
+
+function closeScreen() {
+  const old = document.querySelector('.screenview');
+  if (!old) return;
+  old.classList.remove('in');
+  if (!document.querySelector('.screenview.in')) document.body.classList.remove('screen-open');
+  setTimeout(() => old.remove(), 220);
+}
+
+function openMembers() {
+  const box = el('div', 'mscreen');
+  const count = el('span', 'mcount', String(state.members.length));
+  const head = el('div', 'sv-sub');
+  const sub = el('div', 'grow');
+  const stopped = state.members.filter((m) => memberState(m).cls === 'bad').length;
+  sub.textContent = `${state.members.length} عضو من ${new Set(state.members.map((m) => m.provider)).size} مزوّدين` + (stopped ? ` · ${stopped} واقفين` : '');
+  head.append(sub, count);
+  box.appendChild(head);
+
+  const mod = state.members.find((m) => m.role === 'moderator');
   if (mod) {
+    const card = el('div', 'card msup');
     const row = el('div', 'row between');
-    row.style.marginTop = '10px';
-    const left = el('div', 'grow');
-    left.innerHTML = `<div class="nm" style="font-size:13.5px">${esc(mod.name)}</div><div class="sub">${esc(PROVIDERS[mod.provider]?.short || '')} · ${esc(mod.model)}</div>`;
-    row.appendChild(left);
-    row.appendChild(switchBtn(state.supervision.on, (on) => {
+    const txt = el('div', 'grow');
+    txt.innerHTML = `<div style="font-size:13px">الإشراف — ${esc(mod.name)}</div><div class="sub">يقدر يكتم عضو أو يكلّفه بمهمة، بصلاحيتك.</div>`;
+    row.append(txt, switchBtn(state.supervision.on, (on) => {
       state.supervision.on = on;
       mod.muted = !on;
       save();
@@ -1779,62 +1928,116 @@ function openMembers() {
     }));
     card.appendChild(row);
     const rev = el('button', 'btn sm block', ICON.shield + ' راجع الغرفة دلوقتي');
-    rev.style.marginTop = '10px';
-    rev.onclick = () => { closeSheet(); askModeratorReview(); };
+    rev.style.marginTop = '8px';
+    rev.onclick = () => { closeScreen(); askModeratorReview(); };
     card.appendChild(rev);
-  } else {
-    card.appendChild(el('div', 'hintline', 'مفيش عضو مشرف. ضيف عضو ودوّر له على دور «مشرف» من التعديل.'));
+    box.appendChild(card);
   }
-  box.appendChild(card);
 
-  for (const m of state.members) {
-    const row = el('div', 'member-row' + (m.muted ? ' muted' : ''));
-    row.appendChild(avatar(m));
-    const mid = el('div');
-    mid.innerHTML = `<div class="nm">${esc(m.name)} ${m.role === 'moderator' ? '<span class="badge">مشرف</span>' : ''} ${m.muted ? '<span class="badge mut">مكتوم</span>' : ''}</div>
-      <div class="sub">${esc(PROVIDERS[m.provider]?.short || m.provider)} · ${esc(m.model)}${m.task ? ' · عليه مهمة' : ''}</div>`;
-    row.appendChild(mid);
-    const tail = el('div', 'tail');
-    tail.appendChild(switchBtn(!m.muted, (on) => {
+  const search = el('input', 'input msearch');
+  search.placeholder = 'دوّر باسم الموديل أو المزوّد…';
+  search.autocomplete = 'off';
+  box.appendChild(search);
+
+  const sortRow = el('div', 'fchips');
+  const famRow = el('div', 'fchips small');
+  box.append(sortRow, famRow);
+  const list = el('div', 'mlist');
+  box.appendChild(list);
+  box.appendChild(el('div', 'mfoot', 'كل موديل على مفتاحك بيدخل عضو لوحده — مش بتضيفه بإيدك'));
+
+  const SORTS = [['family', 'العيلة'], ['recent', 'الأحدث'], ['used', 'الأكثر استخدامًا'], ['alpha', 'أبجدي']];
+  let sort = 'family';
+  let fam = 'all';
+  let q = '';
+
+  const paintChips = () => {
+    sortRow.innerHTML = '';
+    for (const [k, label] of SORTS) {
+      const b = el('button', 'fchip' + (sort === k ? ' on' : ''), label);
+      b.onclick = () => { sort = k; paintChips(); paint(); };
+      sortRow.appendChild(b);
+    }
+    famRow.innerHTML = '';
+    const fams = [...new Set(state.members.map((m) => m.family || familyOf(m.model)))];
+    for (const [k, label] of [['all', 'الكل'], ...fams.map((f) => [f, (FAMILIES[f] || FAMILIES.other).label])]) {
+      const b = el('button', 'fchip' + (fam === k ? ' on' : ''), label);
+      b.onclick = () => { fam = k; paintChips(); paint(); };
+      famRow.appendChild(b);
+    }
+    famRow.style.display = fams.length > 1 ? '' : 'none';
+  };
+
+  const row = (m) => {
+    const st = memberState(m);
+    const famKey = m.family || familyOf(m.model);
+    const famMeta = FAMILIES[famKey] || FAMILIES.other;
+    const r = el('div', 'mrow' + (m.muted ? ' dim' : ''));
+    r.style.setProperty('--c', m.color || famMeta.color);
+    const av = avatar(m);
+    av.classList.add('mav');
+    const mid = el('div', 'grow');
+    mid.innerHTML = `<div class="nm">${esc(m.name)}</div>
+      <div class="pv">${esc(PROVIDERS[m.provider]?.short || m.provider)} · ${esc(m.model)}</div>
+      <div class="st ${st.cls}"><span class="dot"></span>${esc(st.text)}</div>`;
+    const sw = switchBtn(!m.muted, (on) => {
       m.muted = !on;
       save();
       renderAll();
-      row.classList.toggle('muted', m.muted);
+      r.classList.toggle('dim', m.muted);
+      const line = r.querySelector('.st');
+      const s2 = memberState(m);
+      line.className = 'st ' + s2.cls;
+      line.innerHTML = `<span class="dot"></span>${esc(s2.text)}`;
       toast(m.muted ? `${m.name} اتكتم` : `${m.name} بقى يرد`);
-    }));
-    const edit = el('button', 'icon-btn ghost', ICON.edit);
-    edit.onclick = () => openEditMember(m.id);
-    tail.appendChild(edit);
-    row.appendChild(tail);
-    box.appendChild(row);
-  }
+    });
+    r.append(av, mid, sw);
+    r.onclick = (e) => { if (e.target.closest('.switch')) return; openEditMember(m.id); };
+    return r;
+  };
 
-  const log = state.messages.filter((x) => x.role === 'notice').slice(-8).reverse();
-  if (log.length) {
-    const lc = el('div', 'card');
-    lc.appendChild(el('h3', null, 'سجل الإدارة'));
-    lc.appendChild(el('p', null, 'كل إجراء اتعمل في الغرفة، ظاهر ليك كصاحب الغرفة.'));
-    for (const n of log) {
-      const r = el('div', 'sub');
-      r.style.marginTop = '8px';
-      r.style.fontSize = '12.5px';
-      r.innerHTML = `<b style="color:var(--text)">${esc(n.title || '')}</b> · ${esc(String(n.text || '').slice(0, 80))}`;
-      lc.appendChild(r);
+  const paint = () => {
+    list.innerHTML = '';
+    const needle = q.trim().toLowerCase();
+    let items = state.members.filter((m) => {
+      const famKey = m.family || familyOf(m.model);
+      if (fam !== 'all' && famKey !== fam) return false;
+      if (!needle) return true;
+      return [m.name, m.model, PROVIDERS[m.provider]?.name, PROVIDERS[m.provider]?.short, (FAMILIES[famKey] || {}).label]
+        .filter(Boolean).some((x) => String(x).toLowerCase().includes(needle));
+    });
+    if (!items.length) {
+      list.appendChild(el('div', 'mempty', state.members.length ? 'مفيش عضو بالاسم ده.' : 'لسه مفيش أعضاء. حط مفتاح في الإعدادات وكل موديل عليه هيدخل لوحده.'));
+      return;
     }
-    box.appendChild(lc);
-  }
+    if (sort === 'family') {
+      const groups = new Map();
+      for (const m of items) {
+        const k = m.family || familyOf(m.model);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(m);
+      }
+      const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+      for (const [k, rows] of ordered) {
+        const meta = FAMILIES[k] || FAMILIES.other;
+        const h = el('div', 'mfam');
+        h.innerHTML = `<b>${esc(meta.label)}</b><em>${rows.length} موديلات</em><span class="rule"></span>`;
+        h.style.setProperty('--c', meta.color);
+        list.appendChild(h);
+        rows.sort((a, b) => a.name.localeCompare(b.name, 'ar')).forEach((m) => list.appendChild(row(m)));
+      }
+      return;
+    }
+    if (sort === 'recent') items.sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+    if (sort === 'used') items.sort((a, b) => usedToday(b.provider, b.model) - usedToday(a.provider, a.model));
+    if (sort === 'alpha') items.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    items.forEach((m) => list.appendChild(row(m)));
+  };
 
-  const add = el('button', 'btn primary block', ICON.plus + ' إضافة عضو');
-  add.style.marginTop = '16px';
-  add.onclick = openAddMember;
-  box.appendChild(add);
-
-  const note = el('div', 'hintline');
-  note.style.marginTop = '12px';
-  note.textContent = 'كل عضو بيشتغل بمفتاحه من الإعدادات. لو المفتاح ناقص، العضو مش هيرد.';
-  box.appendChild(note);
-
-  openSheet('الأعضاء', box);
+  search.oninput = () => { q = search.value; paint(); };
+  paintChips();
+  paint();
+  openScreen('الأعضاء', box);
 }
 
 /* ----- edit member ----- */
@@ -1979,7 +2182,9 @@ function openEditMember(mid) {
 
   const saveBtn = el('button', 'btn primary block', 'حفظ التعديلات');
   saveBtn.onclick = () => {
-    m.name = nameIn.value.trim() || m.name;
+    const nextName = nameIn.value.trim();
+    if (nextName && nextName !== m.name) m.renamed = true;
+    m.name = nextName || m.name;
     m.color = picked;
     m.persona = personaIn.value.trim();
     m.voice = voiceIn.value.trim();
@@ -2128,7 +2333,7 @@ function openAddMember() {
         }
         b.onclick = () => {
           draft.model = it.id;
-          if (!draft.name) draft.name = suggestName(it.id, p);
+          if (!draft.name) draft.name = it.label || prettyModelName(it.id);
           nameIn.value = draft.name;
           list.querySelectorAll('.model-item').forEach((x) => x.classList.remove('sel'));
           b.classList.add('sel');
@@ -2140,7 +2345,7 @@ function openAddMember() {
       const firstOk = items.find((x) => x.chat !== false && !x.paid);
       if (!draft.model && firstOk) {
         draft.model = firstOk.id;
-        if (!draft.name) { draft.name = suggestName(firstOk.id, p); nameIn.value = draft.name; }
+        if (!draft.name) { draft.name = firstOk.label || prettyModelName(firstOk.id); nameIn.value = draft.name; }
         list.querySelector('.model-item')?.classList.add('sel');
         details.style.display = '';
       }
@@ -2203,7 +2408,7 @@ function openAddMember() {
       return;
     }
     const m = makeMember({
-      name: draft.name.trim() || suggestName(draft.model, PROVIDERS[draft.provider]),
+      name: draft.name.trim() || modelLabelOf(draft.provider, draft.model),
       provider: draft.provider, model: draft.model, color: draft.color,
       persona: draft.persona.trim()
     });
@@ -2948,7 +3153,7 @@ function openSettings(focusProvider) {
       state.models[pid] = [];
       save(true);
       toast(state.keys[pid] ? `مفتاح ${p.short} اتحفظ` : 'اتشال');
-      if (state.keys[pid]) syncProvider(pid);
+      if (state.keys[pid]) syncMembers([pid]).catch(() => {});
       openSettings(pid);
     };
     const testBtn = el('button', 'btn sm', 'اختبر');
@@ -2970,7 +3175,7 @@ function openSettings(focusProvider) {
         state.keys[pid] = k;
         state.verified[pid] = true;
         save(true);
-        syncProvider(pid).then(() => {
+        syncMembers([pid]).then(() => {
           const list = state.models[pid] || [];
           if (list.length) result.textContent = `✓ ${r.detail || 'المفتاح شغال'} · ${list.length} موديل اتقرأ من حسابك`;
         });
@@ -3034,6 +3239,17 @@ function openSettings(focusProvider) {
 
   const meCard = el('div', 'card');
   meCard.appendChild(el('h3', null, 'انت'));
+  const meRow = el('div', 'row meavatar');
+  const big = ownerAvatar(58);
+  big.classList.add('meavatar-img');
+  const meCol = el('div', 'grow');
+  meCol.appendChild(el('div', 'sub', 'الصورة دي اللي بتظهر جنب رسايلك في الغرفة.'));
+  const pick = el('button', 'btn sm', ICON.image + ' غيّر الصورة');
+  pick.style.marginTop = '8px';
+  pick.onclick = () => openAvatarPicker();
+  meCol.appendChild(pick);
+  meRow.append(big, meCol);
+  meCard.appendChild(meRow);
   const nameIn = el('input', 'input');
   nameIn.value = state.owner.name || '';
   nameIn.placeholder = 'اسمك في الغرفة';
