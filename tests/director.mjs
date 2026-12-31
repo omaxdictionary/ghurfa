@@ -22,7 +22,7 @@ p.on('request', (req) => {
     const other = (system.match(/الأعضاء التانيين: ([^，(]+)/) || [])[1] || '';
     sys.push({ name, system, hint: /رد قبلك في نفس الدور/.test((body.messages || []).map((m) => m.content).join(' ')) });
     turn += 1;
-    const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user');
+    const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user' && !String(m.content).startsWith('('));
     const userLine = String(lastUser && lastUser.content || '');
     const reply = /😂|🤡|هزار/.test(userLine)
       ? (turn % 2 ? `يا ${other.split('،')[0] || 'شباب'} انت كده بتخوّف الناس 😂 خلينا نهزر شوية، الدنيا مش ناقصة.` : `@${other.split('،')[0] || 'عضو'} ما تهدى بس، انا معاه في الهزار 😅 بس برضو خد بالك من الفلوس.`)
@@ -60,14 +60,21 @@ console.log('playful replies:', JSON.stringify(playful, null, 1));
 console.log('playful system bits:', JSON.stringify(sys.map(s => ({ name: s.name, tone: /هزار/.test(s.system), others: (s.system.match(/الأعضاء التانيين: [^\n]+/) || [''])[0].slice(0, 70), roundHint: s.hint }))));
 await p.screenshot({ path: '/tmp/director-playful.png' });
 
-// serious
+// serious, in a clean room so the screenshot shows one focused answer
 sys.length = 0;
+await p.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem('ghurfa.state.v1'));
+  s.messages = [];
+  localStorage.setItem('ghurfa.state.v1', JSON.stringify(s));
+});
+await p.reload({ waitUntil: 'networkidle2' });
+await new Promise(r => setTimeout(r, 700));
 await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
 await p.type('#input', 'عندي باگ في الكود: fetch بيرجع 500 من السيرفر وبعدها الدالة بتكسر. ايه أسرع طريقة أتتبع بيها الخطأ في الـnetwork layer؟');
 await p.click('#btnSend');
 await new Promise(r => setTimeout(r, 9000));
 const serious = await p.evaluate(() => [...document.querySelectorAll('.msg')].filter(x => !x.classList.contains('me')).map(x => x.innerText.replace(/\n/g, ' | ').slice(0, 120)));
-console.log('serious total member msgs:', serious.length, JSON.stringify(serious.slice(2)));
+console.log('serious replies:', JSON.stringify(serious));
 console.log('serious system bits:', JSON.stringify(sys.map(s => ({ name: s.name, hint: s.hint, seriousLine: /جدي|من غير هزار/.test(s.system) }))));
 await p.screenshot({ path: '/tmp/director-serious.png' });
 

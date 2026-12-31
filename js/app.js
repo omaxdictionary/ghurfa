@@ -2469,10 +2469,36 @@ function openSettings(focusProvider) {
   range.max = '100';
   range.step = '5';
   range.value = String(state.tone ?? 50);
-  const paintTone = () => {
-    toneVal.textContent = state.tone <= 30 ? 'جدي' : state.tone >= 70 ? 'هزار' : 'زي الغرفة';
+  const toneColours = (v) => {
+    const calm = [91, 141, 239];
+    const warm = [226, 171, 80];
+    const hot = [242, 118, 160];
+    const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+    const c = v <= 50 ? mix(calm, warm, v / 50) : mix(warm, hot, (v - 50) / 50);
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
   };
-  range.oninput = () => { state.tone = Number(range.value); paintTone(); save(); };
+  const paintTone = () => {
+    const v = Number(range.value);
+    toneVal.textContent = v <= 30 ? 'جدي' : v >= 70 ? 'هزار' : 'زي الغرفة';
+    const col = toneColours(v);
+    range.style.setProperty('--thumb', col);
+    range.style.setProperty('--fill', `${v}%`);
+    range.style.setProperty('--tint', `color-mix(in srgb, ${col} 30%, transparent)`);
+  };
+  let lastStep = Number(range.value);
+  range.oninput = () => {
+    state.tone = Number(range.value);
+    paintTone();
+    save();
+    const step = Math.round(state.tone / 5);
+    if (step !== lastStep) {
+      lastStep = step;
+      try { if (navigator.vibrate) navigator.vibrate(6); } catch {}
+      toneVal.classList.remove('tick');
+      void toneVal.offsetWidth;
+      toneVal.classList.add('tick');
+    }
+  };
   paintTone();
   toneWrap.append(toneLabels, range);
   moodCard.appendChild(toneWrap);
