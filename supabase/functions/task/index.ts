@@ -50,6 +50,64 @@ Deno.serve(async (req) => {
       return json({ ok: true, id: rows[0].id, status: rows[0].status });
     }
 
+    if (op === 'run') {
+      // the same work, run from the server with the key the room already holds, so a task
+      // does not have to wait for the room to be open. Same honesty: claim, real call, report.
+      const provider = String(p.provider || 'groq');
+      const model = String(p.model || '');
+      if (!model) return json({ ok: false, error: 'model required' }, 400);
+      const claimed = await sql`update public.tasks
+        set status = 'working', started_at = now()
+        where id = ${id} and status = 'assigned'
+        returning id, title, brief, owner_name, note, goal`;
+      if (!claimed.length) return json({ ok: false, error: 'already taken' });
+      const t = claimed[0];
+      const keyRows = await sql`select api_key from private.room_keys
+        where room_id = 'main' and provider = ${provider}
+        order by case when slot = 'main' then 0 else 1 end, slot limit 1`;
+      const key = String((keyRows[0] && keyRows[0].api_key) || '');
+      if (!key) {
+        await sql`update public.tasks set status = 'failed', error = ${'مفيش مفتاح للمزوّد ده في الغرفة'}, finished_at = now() where id = ${id}`;
+        return json({ ok: false, error: 'no key in the room for ' + provider });
+      }
+      const ask = String(t.brief || '') + (t.note ? '\n\nتصحيح من القائد: ' + t.note : '') +
+        '\n\n(ده شغل جوه الغرفة. رد بالنتيجة نفسها بس، من غير مقدمات.)';
+      const sys = 'انت عضو في غرفة شغل اسمها «الغرفة». رد بالمصري، جُمل قصيرة، وبالنتيجة نفسها بس.' +
+        (t.goal ? '\n\nالمهمة الكبيرة اللي الشغل ده جزء منها: ' + t.goal : '');
+      const started = Date.now();
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'system', content: sys }, { role: 'user', content: ask }],
+            temperature: 0.7, max_completion_tokens: 900
+          })
+        });
+        const body: any = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = String((body && body.error && body.error.message) || ('HTTP ' + res.status));
+          await sql`update public.tasks set status = 'failed', error = ${msg}, provider_msg = ${msg},
+            provider = ${provider}, model = ${model}, finished_at = now() where id = ${id}`;
+          return json({ ok: false, error: msg });
+        }
+        const text = String((body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content) || '').trim();
+        const tokens = Number((body.usage && body.usage.total_tokens) || 0) || null;
+        if (!text) {
+          await sql`update public.tasks set status = 'failed', error = ${'الموديل مردّش بأي كلام'}, provider = ${provider}, model = ${model}, finished_at = now() where id = ${id}`;
+          return json({ ok: false, error: 'empty reply' });
+        }
+        await sql`update public.tasks set status = 'done', result = ${text.slice(0, 8000)},
+          provider = ${provider}, model = ${model}, tokens = ${tokens}, finished_at = now() where id = ${id}`;
+        return json({ ok: true, id, status: 'done', ms: Date.now() - started, tokens, result: text });
+      } catch (e) {
+        const msg = String((e && (e as any).message) || e);
+        await sql`update public.tasks set status = 'failed', error = ${msg}, provider = ${provider}, model = ${model}, finished_at = now() where id = ${id}`;
+        return json({ ok: false, error: msg });
+      }
+    }
+
     return json({ ok: false, error: 'unknown op' }, 400);
   } catch (e) {
     return json({ ok: false, error: String((e && (e as any).message) || e) }, 500);
