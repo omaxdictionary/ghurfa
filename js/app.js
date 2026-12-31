@@ -1676,8 +1676,10 @@ async function syncMembers(providers = PROVIDER_ORDER) {
       changed = true;
     }
   }
-  // a member is only gone when no key on this device can serve its model any more
+  // a member is only gone when no key on this device can serve its model any more.
+  // an account member is never gone: it waits for a session, and it stays visible meanwhile.
   for (const m of state.members) {
+    if (m.acctId) { if (m.gone) { m.gone = false; changed = true; } continue; }
     const anyLive = memberBackers(m).some((b) => {
       const set = live.get(b.provider);
       return !set || set.has(b.model);
@@ -2502,6 +2504,10 @@ function dotInfo(member) {
     return { cls: 'bad', why: 'آخر محاولة فشلت · ' + (ls.error || 'من غير سبب') };
   }
   const l = member.last;
+  if (!l && member && (member.acctId || member.acct)) {
+    const st = memberState(member);
+    return { cls: st.cls === 'bad' ? 'bad' : 'idle', why: st.text };
+  }
   if (!l) {
     const st = memberState(member);
     if (st.cls === 'bad') return { cls: 'bad', why: st.text + ' — لسه ما حاولش' };
@@ -2527,10 +2533,12 @@ function dotFor(member) {
 }
 
 function memberState(m) {
-  if (m.acct) {
-    const a = m.acct;
+  if (m.acct || m.acctId) {
+    const a = m.acct || {};
+    // no extension in this browser means no session at all, and that is what it says
+    if (!claudeExt()) return { cls: 'bad', text: 'محتاج تسجيل دخول — الإضافة مش موجودة' };
     if (a.blockedUntil && Date.now() < a.blockedUntil) return { cls: 'bad', text: 'واقف لحد ' + clockOf(a.blockedUntil) };
-    if (a.ok === false) return { cls: 'bad', text: 'الحساب مش شغال دلوقتي' };
+    if (a.ok === false) return { cls: 'bad', text: 'محتاج تسجيل دخول' };
     const lim = acctLimit(a);
     if (lim && lim.frac != null && lim.frac <= 0) return { cls: 'bad', text: 'خلص الحد' };
     if (lim) return { cls: 'ok', text: 'شغال · فاضل ' + lim.text };
