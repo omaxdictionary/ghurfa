@@ -62,12 +62,12 @@ await new Promise((r) => setTimeout(r, 700));
 const screen = await p.evaluate(() => {
   const fams = [...document.querySelectorAll('.mfam b')].map((x) => x.textContent.trim());
   const rows = [...document.querySelectorAll('.mrow .nm')].map((x) => x.textContent.trim());
-  return { open: !!document.querySelector('.screenview.in'), fams, rows, chips: [...document.querySelectorAll('.fchip')].map((c) => c.textContent.trim()) };
+  return { open: !!document.querySelector('.panelview.in'), fams, rows, chips: [...document.querySelectorAll('.fchip')].map((c) => c.textContent.trim()) };
 });
 await p.screenshot({ path: '/workspace/shots/out/80-members-live.png' });
 
 // a member that fails: one red line, and it deletes
-await p.evaluate(() => document.querySelector('.screenview .icon-btn').click());
+await p.evaluate(() => document.querySelector('.panelview .sv-head .icon-btn').click());
 await new Promise((r) => setTimeout(r, 400));
 await p.evaluate(() => { const m = JSON.parse(localStorage.getItem('ghurfa.state.v1')).members.find((x) => x.model === 'gemini-2.5-flash'); window.__mid = m && m.id; });
 await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('ghurfa.state.v1')); s.members.forEach((m) => { m.muted = m.model !== 'gemini-2.5-flash'; }); localStorage.setItem('ghurfa.state.v1', JSON.stringify(s)); });

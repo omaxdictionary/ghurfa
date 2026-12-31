@@ -1979,7 +1979,8 @@ function panelControls(head) {
 }
 
 /* the panel: docked beside the chat on tablets, sliding over it on phones */
-function openPanel(title, node) {
+function openPanel(title, node, opts) {
+  opts = opts || {};
   closeScreen();
   const wrap = el('div', 'panelview');
   const head = el('div', 'sv-head');
@@ -1990,11 +1991,17 @@ function openPanel(title, node) {
   const h = el('div', 'grow');
   h.appendChild(el('h2', null, esc(title)));
   head.append(back, h);
-  panelControls(head);
+  if (opts.controls !== false) panelControls(head);
   const grip = el('div', 'pgrip');
   grip.setAttribute('role', 'separator');
   grip.setAttribute('aria-label', 'اسحب لتغيير عرض اللوحة');
-  wrap.append(head, node, grip);
+  const ownLayout = node.classList && (node.classList.contains('mscreen'));
+  if (ownLayout) wrap.append(head, node, grip);
+  else {
+    const body = el('div', 'pbody');
+    body.appendChild(node);
+    wrap.append(head, body, grip);
+  }
   document.body.appendChild(wrap);
   document.body.classList.add('panel-open');
   applyPanelWidth();
@@ -2339,7 +2346,7 @@ function openEditMember(mid) {
   };
   box.appendChild(del);
 
-  openSheet('تعديل عضو', box);
+  openPanel('تعديل عضو', box, { controls: false });
 }
 
 /* ----- model picker ----- */
@@ -2367,7 +2374,7 @@ function openModelPicker(provider, current, onPick) {
   customRow.append(custom, useCustom);
   box.appendChild(customRow);
 
-  openSheet('اختار موديل', box);
+  openPanel('اختار موديل', box, { controls: false });
 
   const key = (state.keys[provider] || '').trim();
   const fallback = () => {
@@ -2555,7 +2562,7 @@ function openAddMember() {
   box.children[2].style.height = '14px';
 
   paintProviders();
-  openSheet('عضو جديد', box);
+  openPanel('عضو جديد', box, { controls: false });
 }
 
 function suggestName(model, p) {
@@ -2651,7 +2658,7 @@ function openPreview(code, title) {
     const url = URL.createObjectURL(new Blob([ta.value], { type: 'text/html' }));
     window.open(url, '_blank', 'noopener');
   };
-  openSheet(title || 'معاينة', box);
+  openPanel(title || 'معاينة', box, { controls: false });
 }
 
 function lastCode() {
@@ -3170,7 +3177,7 @@ function openUsage() {
   box.appendChild(el('p', 'uqnote',
     `عداد التطبيق بيعدّ الطلبات اللي اتبعتت من الجهاز ده فعلًا، وبيتصفّر ${pacificReset} بتوقيتك. مش رقم من المزود.`));
 
-  openSheet('الاستخدام', box);
+  openPanel('الاستخدام', box, { controls: false });
 }
 
 function openSettings(focusProvider) {
@@ -3486,7 +3493,7 @@ function openSettings(focusProvider) {
   about.textContent = 'الغرفة · نسخة 1.0 · مفاتيحك على جهازك بس';
   box.appendChild(about);
 
-  openSheet('الإعدادات', box);
+  openPanel('الإعدادات', box, { controls: false });
   if (focusProvider) {
     const idx = PROVIDER_ORDER.indexOf(focusProvider);
     setTimeout(() => {

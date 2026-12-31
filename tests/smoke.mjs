@@ -81,7 +81,7 @@ log('memberRows', rows.length);
 const switches = await page.$$('.mrow .switch');
 if (switches[1]) { await switches[1].click(); await sleep(300); }
 log('mutedAfterToggle', await page.evaluate(() => JSON.parse(localStorage.getItem('ghurfa.state.v1')).members.map((m) => [m.name, m.muted])));
-await page.click('.screenview .sv-head .icon-btn');
+await page.click('.panelview .sv-head .icon-btn');
 await sleep(400);
 
 // send again: only unmuted should reply
@@ -126,7 +126,7 @@ const themeBtns = await page.$$('.card .btn');
 for (const b of themeBtns) { const t = await b.evaluate((x) => x.textContent.trim()); if (t === 'فاتح') { await b.click(); break; } }
 await sleep(500);
 await page.screenshot({ path: '/tmp/shot-settings-light.png' });
-await page.click('#sheetClose');
+await page.click('.panelview .sv-head .icon-btn');
 await sleep(500);
 await page.screenshot({ path: '/tmp/shot-light-chat.png' });
 
