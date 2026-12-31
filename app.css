@@ -672,3 +672,58 @@ html[data-theme="light"] .msg.brand-mistralai { --brand: #C1440E; }
 html[data-theme="light"] .msg.brand-moonshotai { --brand: #2A2E35; }
 html[data-theme="light"] .msg.brand-openrouter { --brand: #4B3FBF; }
 html[data-theme="light"] .msg.brand-alibabacloud { --brand: #B34A00; }
+
+/* ===== usage page ===== */
+.usage { display: flex; flex-direction: column; gap: 14px; }
+.ulead { margin: 0; font-size: 12.5px; line-height: 1.75; color: var(--text-2); }
+.ucard { border: 1px solid var(--line); background: var(--surface-2); border-radius: var(--r-lg); padding: 14px 14px 6px; }
+.uhead { display: flex; align-items: center; gap: 10px; }
+.ulogo { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--text); flex: 0 0 auto; }
+.ulogo svg { width: 15px; height: 15px; display: block; }
+.ulogo.sm { width: 22px; height: 22px; }
+.ulogo.sm svg { width: 12px; height: 12px; }
+.uname { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.uname b { font-size: 13.5px; font-weight: 600; letter-spacing: .1px; }
+.uname span { font-size: 11px; color: var(--text-3); }
+.ureal { margin-top: 12px; padding: 11px 12px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
+.ureal.loading { color: var(--text-3); font-size: 12px; }
+.ureal.note { background: transparent; border-style: dashed; color: var(--text-2); font-size: 11.5px; line-height: 1.7; }
+.uq + .uq { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.uqhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.uqhead b { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; letter-spacing: .2px; direction: ltr; color: var(--text); }
+.uqnum { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; font-variant-numeric: tabular-nums; }
+.uqnum b { font-size: 19px; font-weight: 600; letter-spacing: -.2px; }
+.uqnum span { font-size: 11.5px; color: var(--text-3); }
+.ubar { height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; margin-top: 9px; }
+.ubar i { display: block; height: 100%; border-radius: 99px; transition: width .45s var(--ease); }
+.uqnote { font-size: 11px; color: var(--text-3); margin-top: 7px; line-height: 1.65; }
+.ubad { color: var(--danger); font-size: 11px; }
+.umodels { margin-top: 4px; }
+.umodelwrap { padding: 11px 0; border-top: 1px solid var(--line); }
+.umodelwrap:first-child { border-top: none; }
+.umodel { display: flex; align-items: center; gap: 10px; }
+.umid { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.umid b { font-size: 13px; font-weight: 500; }
+.umid span { font-size: 10.5px; color: var(--text-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; unicode-bidi: isolate; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.umstat { text-align: end; display: flex; flex-direction: column; gap: 1px; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.umstat b { font-size: 15px; font-weight: 600; }
+.umstat span { font-size: 10.5px; color: var(--text-3); }
+.uline { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.6; }
+.uempty { font-size: 12px; color: var(--text-3); padding: 10px 0; }
+.ucap { font-size: 10.5px; color: var(--text-3); margin: 14px 0 2px; letter-spacing: .2px; }
+.uqhead .uqname { min-width: 0; }
+.uqhead b { direction: ltr; unicode-bidi: isolate; }
+.uqright { flex: 0 0 auto; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+/* ===== member cannot answer ===== */
+.msg.failmsg .text {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 34%, transparent);
+}
+.fail { display: flex; flex-direction: column; gap: 5px; }
+.fail-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--danger); }
+.fail-head .fd { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); flex: 0 0 auto; }
+.fail-line { font-size: 12.5px; line-height: 1.65; color: var(--text); }
+.fail-tail { font-size: 11.5px; line-height: 1.6; color: var(--text-2); }
+.fail-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; font-size: 11.5px; color: var(--text-2); }
+.fail-act .btn.sm { padding: 5px 10px; font-size: 12px; }

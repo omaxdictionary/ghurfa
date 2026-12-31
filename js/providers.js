@@ -17,6 +17,7 @@ function fail(msg, status) {
   return e;
 }
 
+// classify a failed response so the room can say exactly what is wrong
 async function explain(res) {
   let body = '';
   try { body = await res.text(); } catch {}
@@ -25,13 +26,44 @@ async function explain(res) {
     const j = JSON.parse(body);
     detail = j?.error?.message || j?.message || j?.error || '';
   } catch { detail = body.slice(0, 160); }
-  if (res.status === 401 || res.status === 403) return ERR.auth + (detail ? ` (${detail})` : '');
-  if (/api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail)) return ERR.auth + (detail ? ` (${detail})` : '');
-  if (res.status === 402) return ERR.quota;
-  if (res.status === 404) return ERR.notfound;
-  if (res.status === 429) return ERR.rate;
-  if (res.status >= 500) return 'خدمة الموديل واقعة دلوقتي. جرّب تاني.';
-  return `حصل خطأ (${res.status})${detail ? ': ' + detail : ''}`;
+  const daily = /per day|per-day|RPD|daily|quota|exceeded your current quota/i.test(String(detail));
+  const kind = (res.status === 401 || res.status === 403) ? 'key'
+    : res.status === 402 ? 'quota'
+    : res.status === 404 ? 'model'
+    : res.status === 429 ? (daily ? 'quota' : 'rate')
+    : res.status >= 500 ? 'down'
+    : 'other';
+  let msg;
+  if (kind === 'key') msg = ERR.auth + (detail ? ` (${detail})` : '');
+  else if (/api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail)) { msg = ERR.auth + (detail ? ` (${detail})` : ''); }
+  else if (res.status === 402) msg = ERR.quota;
+  else if (res.status === 404) msg = ERR.notfound;
+  else if (res.status === 429) msg = daily ? ERR.quota : ERR.rate;
+  else if (res.status >= 500) msg = 'خدمة الموديل واقعة دلوقتي. جرّب تاني.';
+  else msg = `حصل خطأ (${res.status})${detail ? ': ' + detail : ''}`;
+  return { msg, kind: /api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail) ? 'key' : kind };
+}
+
+async function throwFor(res) {
+  const { msg, kind } = await explain(res);
+  const e = fail(msg, res.status);
+  e.kind = kind;
+  throw e;
+}
+
+// what the provider's own response headers say, when the browser is allowed to read them
+function readRate(h) {
+  if (!h || !h.get) return null;
+  const g = (n) => { const v = h.get(n); return v == null || v === '' ? null : v; };
+  const out = {
+    reqLimit: g('x-ratelimit-limit-requests') || g('anthropic-ratelimit-requests-limit'),
+    reqLeft: g('x-ratelimit-remaining-requests') || g('anthropic-ratelimit-requests-remaining'),
+    reqReset: g('x-ratelimit-reset-requests') || g('anthropic-ratelimit-requests-reset'),
+    tokLimit: g('x-ratelimit-limit-tokens') || g('anthropic-ratelimit-tokens-limit'),
+    tokLeft: g('x-ratelimit-remaining-tokens') || g('anthropic-ratelimit-tokens-remaining'),
+    tokReset: g('x-ratelimit-reset-tokens') || g('anthropic-ratelimit-tokens-reset')
+  };
+  return Object.values(out).some((v) => v != null) ? out : null;
 }
 
 async function* sse(res) {
@@ -76,13 +108,13 @@ export const PROVIDERS = {
     keyPlaceholder: 'AIza…',
     async testKey(key) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(key)}`);
-      if (!res.ok) return { ok: false, why: await explain(res) };
+      if (!res.ok) return { ok: false, why: (await explain(res)).msg };
       const j = await res.json();
       return { ok: true, detail: `${(j.models || []).length ? 'المفتاح شغال' : 'المفتاح شغال'}` };
     },
     async listModels(key) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
       const j = await res.json();
       const out = (j.models || [])
         .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
@@ -90,7 +122,7 @@ export const PROVIDERS = {
         .map((m) => ({ id: m.name.replace(/^models\//, ''), label: (m.displayName || m.name).replace(/^models\//, '') }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048 }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta }) {
       const contents = [];
       for (const m of messages) {
         const role = m.role === 'assistant' ? 'model' : 'user';
@@ -110,7 +142,8 @@ export const PROVIDERS = {
           generationConfig: { temperature, topP: 0.95, maxOutputTokens: maxTokens }
         })
       });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
+      if (meta) meta.rate = readRate(res.headers);
       let any = false;
       for await (const data of sse(res)) {
         let j;
@@ -136,14 +169,14 @@ export const PROVIDERS = {
     keyPlaceholder: 'gsk_…',
     async testKey(key) {
       const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
-      if (!res.ok) return { ok: false, why: await explain(res) };
+      if (!res.ok) return { ok: false, why: (await explain(res)).msg };
       const j = await res.json();
       const n = (j.data || []).filter((m) => !/whisper|tts|guard|distil/i.test(m.id)).length;
       return { ok: true, detail: `المفتاح شغال — ${n} موديل متاح` };
     },
     async listModels(key) {
       const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
       const j = await res.json();
       const out = (j.data || [])
         .map((m) => m.id)
@@ -151,14 +184,15 @@ export const PROVIDERS = {
         .map((m) => ({ id: m, label: prettyModelName(m) }));
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048 }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta }) {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
+      if (meta) meta.rate = readRate(res.headers);
       let any = false;
       for await (const data of sse(res)) {
         if (data === '[DONE]') break;
@@ -181,21 +215,21 @@ export const PROVIDERS = {
     freeOnly: true,
     async testKey(key) {
       const res = await fetch('https://openrouter.ai/api/v1/auth/key', { headers: { Authorization: `Bearer ${key}` } });
-      if (!res.ok) return { ok: false, why: await explain(res) };
+      if (!res.ok) return { ok: false, why: (await explain(res)).msg };
       const j = await res.json();
       const lim = j?.data?.limit;
       return { ok: true, detail: lim === 0 ? 'المفتاح شغال — الرصيد صفر، الموديلات المجانية بس هي اللي هترد' : 'المفتاح شغال' };
     },
     async listModels(key) {
       const res = await fetch('https://openrouter.ai/api/v1/models');
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
       const j = await res.json();
       const out = (j.data || [])
         .filter((m) => String(m.id).endsWith(':free'))
         .map((m) => ({ id: m.id, label: (m.name || m.id).replace(/\s*\(free\)$/i, ''), free: true }));
       return out.sort((a, b) => a.label.localeCompare(b.label));
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048 }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta }) {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         signal,
@@ -207,7 +241,8 @@ export const PROVIDERS = {
         },
         body: JSON.stringify(oaiBody(model, system, messages, temperature, maxTokens))
       });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
+      if (meta) meta.rate = readRate(res.headers);
       let any = false;
       for await (const data of sse(res)) {
         if (data === '[DONE]') break;
@@ -230,17 +265,17 @@ export const PROVIDERS = {
     needsKey: true,
     async testKey(key) {
       const res = await fetch('https://api.anthropic.com/v1/models?limit=1', { headers: apiHeaders(key) });
-      if (!res.ok) return { ok: false, why: await explain(res) };
+      if (!res.ok) return { ok: false, why: (await explain(res)).msg };
       const j = await res.json();
       return { ok: true, detail: `المفتاح شغال — ${(j.data || []).length} موديل متاح` };
     },
     async listModels(key) {
       const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key) });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
       const j = await res.json();
       return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
     },
-    async *stream({ key, model, system, messages, signal, maxTokens = 2048 }) {
+    async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta }) {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         signal,
@@ -253,7 +288,8 @@ export const PROVIDERS = {
           messages: messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }))
         })
       });
-      if (!res.ok) throw fail(await explain(res), res.status);
+      if (!res.ok) await throwFor(res);
+      if (meta) meta.rate = readRate(res.headers);
       let any = false;
       for await (const data of sse(res)) {
         let j; try { j = JSON.parse(data); } catch { continue; }
@@ -273,6 +309,50 @@ function apiHeaders(key) {
     'x-api-key': key,
     'anthropic-version': '2023-06-01',
     'anthropic-dangerous-direct-browser-access': 'true'
+  };
+}
+
+// what each provider will actually tell us about remaining quota, checked 2025-12-31
+export const QUOTA = {
+  gemini: {
+    real: false,
+    note: 'Google مش بيرجّع فاضل كام في الـ API، والحدود لكل موديل بتتشوف في حسابك على AI Studio.',
+    limitsUrl: 'https://ai.google.dev/gemini-api/docs/rate-limits'
+  },
+  groq: {
+    real: false,
+    note: 'Groq بيحط العدادات في هيدر الرد، بس مش مسموح للمتصفح يقراها. أرقام حسابك في صفحة Limits.',
+    limitsUrl: 'https://console.groq.com/docs/rate-limits'
+  },
+  openrouter: {
+    real: true,
+    note: 'OpenRouter بيرجّع عدّاد الموديلات المجانية الحقيقي لكل مفتاح.',
+    limitsUrl: 'https://openrouter.ai/docs/api-reference/limits'
+  },
+  anthropic: {
+    real: 'minute',
+    note: 'مفيش حد مجاني — الحساب بالاستخدام. اللي بيتقرا هو فاضل الدقيقة من هيدر آخر رد.'
+  }
+};
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+// the provider's own counter, where the provider publishes one
+export async function readKeyUsage(provider, key) {
+  if (provider !== 'openrouter') return { supported: false, at: Date.now() };
+  const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) await throwFor(res);
+  const j = await res.json();
+  const d = j?.data || {};
+  const f = d.free_model_daily_requests || null;
+  return {
+    supported: true,
+    at: Date.now(),
+    free: f ? { used: num(f.used), limit: num(f.limit) } : null,
+    usage: num(d.usage),
+    limit: num(d.limit),
+    remaining: num(d.limit_remaining),
+    isFreeTier: !!d.is_free_tier
   };
 }
 
@@ -318,10 +398,10 @@ export async function listModels(provider, key) {
   return p.listModels(key);
 }
 
-export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens }) {
+export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens });
+  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta });
 }
 
 export function friendlyError(e) {

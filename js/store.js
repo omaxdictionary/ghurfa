@@ -40,6 +40,8 @@ function seed() {
     memory: {},
     room: { anchors: [], topics: [], recent: '', at: 0 },
     selfLog: {},
+    usage: { day: '', models: {} },
+    limits: {},
     supervision: { on: false, memberId: null },
     members: [
       mk({ name: 'جيميناي', provider: 'gemini', model: 'gemini-2.5-flash', color: '#5B8DEF',
@@ -107,6 +109,8 @@ function load() {
     s.memory = s.memory || {};
     s.room = Object.assign({ anchors: [], topics: [], recent: '', at: 0 }, s.room || {});
     s.selfLog = s.selfLog || {};
+    s.usage = Object.assign({ day: '', models: {} }, s.usage || {});
+    s.limits = s.limits || {};
     for (const m of s.members) { m.voice = m.voice || ''; m.quirk = m.quirk || ''; }
     s.spares = Object.assign({ gemini: [], groq: [], openrouter: [], anthropic: [] }, s.spares || {});
     s.verified = s.verified || {};
@@ -186,4 +190,39 @@ export function formatDay(ts) {
   if (diff === 1) return 'إمبارح';
   const f = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
   return diff < 7 ? f.format(d) : new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+}
+
+// ----- usage the app counted itself (never a provider figure) -----
+export function dayKey(d = new Date()) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+export function usageToday() {
+  if (!state.usage || state.usage.day !== dayKey()) state.usage = { day: dayKey(), models: {} };
+  return state.usage;
+}
+
+export function usedToday(provider, model) {
+  const row = usageToday().models[provider + ':' + model];
+  return row ? row.n : 0;
+}
+
+export function recordUse(provider, model) {
+  const u = usageToday();
+  const k = provider + ':' + model;
+  const row = u.models[k] || (u.models[k] = { n: 0, first: Date.now(), last: 0 });
+  row.n += 1;
+  row.last = Date.now();
+  save();
+  return row;
+}
+
+export function setLimit(key, data) {
+  state.limits = state.limits || {};
+  state.limits[key] = Object.assign({ at: Date.now() }, data);
+  save();
+}
+
+export function getLimit(key) {
+  return (state.limits || {})[key] || null;
 }

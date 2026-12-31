@@ -1,9 +1,10 @@
 // ===== الغرفة: UI + chat engine =====
 import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
-  hasKey, keysFor, addMessage, findMessage, formatTime, formatDay, resetAll
+  hasKey, keysFor, addMessage, findMessage, formatTime, formatDay, resetAll,
+  usedToday, recordUse, setLimit, getLimit
 } from './store.js';
-import { PROVIDERS, listModels, streamReply, friendlyError, testKey, prettyModelName } from './providers.js';
+import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -33,6 +34,7 @@ const ICON = {
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l8 8M16 16l2-2M19 19l2-2"/></svg>',
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
+  gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 17.5a9 9 0 1 1 15.6 0"/><path d="M12 13.5l4.2-4.6"/><circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>'
 };
 
@@ -142,7 +144,7 @@ function markdownish(text) {
 function msgNode(m) {
   const member = m.memberId ? memberById(m.memberId) : null;
   const mine = m.role === 'user';
-  const wrap = el('div', 'msg' + (mine ? ' me' : '') + (m.status === 'error' ? ' error' : ''));
+  const wrap = el('div', 'msg' + (mine ? ' me' : '') + (m.status === 'error' ? ' error' : '') + (m.status === 'fail' ? ' failmsg' : ''));
   wrap.dataset.id = m.id;
   if (member) {
     wrap.style.setProperty('--c', member.color);
@@ -192,7 +194,9 @@ function msgNode(m) {
   }
 
   const text = el('div', 'text');
-  if (m.status === 'streaming' && !m.text) {
+  if (m.status === 'fail') {
+    text.appendChild(failNode(m));
+  } else if (m.status === 'streaming' && !m.text) {
     const dots = el('span', 'dots');
     dots.style.setProperty('--c', member ? member.color : 'var(--text-3)');
     dots.innerHTML = '<i></i><i></i><i></i>';
@@ -416,6 +420,139 @@ function contextFor(member, beforeTs) {
   return out;
 }
 
+
+/* ---------- when a member cannot answer ---------- */
+const RESET_NOTE = {
+  openrouter: () => {
+    const n = new Date();
+    const t = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1))
+      .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return `العدّاد بيتصفّر ${t} بتوقيتك (نص الليل UTC).`;
+  },
+  gemini: () => 'حدود جوجل اليومية بتتصفّر نص الليل بتوقيت المحيط الهادي.',
+  groq: () => 'حد Groq اليومي بيرجع لوحده خلال اليوم.',
+  anthropic: () => 'الحساب بالاستخدام — راجع رصيد الحساب.'
+};
+
+function failCard(member, kind) {
+  const p = PROVIDERS[member.provider] || { short: member.provider };
+  if (kind === 'nokey') {
+    return {
+      head: 'مفيش مفتاح',
+      line: `مفيش مفتاح ${p.short} محفوظ على الجهاز، فمش قادر أرد.`,
+      tail: 'حطّه في الإعدادات وأنا أرد على طول.',
+      action: 'settings'
+    };
+  }
+  if (kind === 'quota') {
+    return {
+      head: 'خلص الحد',
+      line: 'الحد اليومي للموديل ده خلص، فمش هيرد تاني النهاردة.',
+      tail: (RESET_NOTE[member.provider] || (() => ''))()
+    };
+  }
+  if (kind === 'rate') {
+    return {
+      head: 'مزنوق دلوقتي',
+      line: 'المزود رافض الطلبات حاليًا (طلبات كتير في وقت واحد).',
+      tail: 'مش خلص الحد — بيترجع بعد شوية.'
+    };
+  }
+  if (kind === 'timeout') {
+    return {
+      head: 'مش بيرد',
+      line: 'المزود فتح الطلب ومرجّعش ولا كلمة — استنيت 20 ثانية ووقفت المحاولة.',
+      tail: 'مش هتفضل مستني: جرّب تاني، أو خلّي حد يرد مكانه.'
+    };
+  }
+  if (kind === 'down') {
+    return {
+      head: 'الخدمة واقعة',
+      line: 'المزود نفسه بيرجّع خطأ دلوقتي. مش مشكلة في مفتاحك.',
+      tail: 'بيترجع لوحده أول ما خدمته تقوم.'
+    };
+  }
+  if (kind === 'model') {
+    return {
+      head: 'الموديل مش متاح',
+      line: `الموديل ${member.model} مش موجود على حسابك.`,
+      tail: 'افتح العضو واختار موديل تاني، أو خلّي حد يرد مكانه.'
+    };
+  }
+  if (kind === 'key') {
+    return {
+      head: 'المفتاح مرفوض',
+      line: `المزود رفض مفتاح ${p.short} المحفوظ.`,
+      tail: 'راجع المفتاح في الإعدادات.',
+      action: 'settings'
+    };
+  }
+  return {
+    head: 'مردش',
+    line: 'الموديل ما رجّعش كلام.',
+    tail: 'جرّب تاني أو خلّي حد يرد مكانه.'
+  };
+}
+
+function coverFor(member) {
+  const pool = state.members.filter((m) => m.id !== member.id && m.role !== 'moderator' && !m.muted && hasKey(m.provider));
+  if (!pool.length) return null;
+  const other = pool.find((m) => m.provider !== member.provider);
+  return other || pool[0];
+}
+
+function failMember(member, info) {
+  if (info.msgId) {
+    const i = state.messages.findIndex((m) => m.id === info.msgId);
+    if (i >= 0) state.messages.splice(i, 1);
+  }
+  const card = failCard(member, info.kind);
+  const cover = card.action ? null : coverFor(member);
+  const msg = addMessage({
+    role: 'member', memberId: member.id, name: member.name, text: '',
+    status: 'fail', model: info.model || member.model,
+    fail: { kind: info.kind || 'other', at: Date.now(), head: card.head, line: card.line, tail: card.tail, action: card.action || null, cover: cover ? cover.id : null, accepted: false }
+  });
+  save(true);
+  renderAll();
+  return msg;
+}
+
+function failNode(m) {
+  const f = m.fail || {};
+  const wrap = el('div', 'fail');
+  const head = el('div', 'fail-head');
+  head.innerHTML = '<span class="fd"></span>' + esc(f.head || 'مردش');
+  wrap.appendChild(head);
+  wrap.appendChild(el('div', 'fail-line', esc(f.line || '')));
+  if (f.tail) wrap.appendChild(el('div', 'fail-tail', esc(f.tail)));
+
+  const act = el('div', 'fail-act');
+  if (f.action === 'settings') {
+    const b = el('button', 'btn sm', 'افتح الإعدادات');
+    b.onclick = () => openSettings(m.memberId ? memberById(m.memberId)?.provider : null);
+    act.appendChild(b);
+  } else if (f.cover && !f.accepted) {
+    const c = memberById(f.cover);
+    if (c) {
+      act.appendChild(el('span', null, `${c.name} يقدر يرد مكانه`));
+      const b = el('button', 'btn sm', 'خليه يرد');
+      b.onclick = () => {
+        f.accepted = true;
+        save(true);
+        renderAll();
+        respond(c, {});
+      };
+      act.appendChild(b);
+    }
+  } else if (f.accepted) {
+    const c = memberById(f.cover);
+    act.appendChild(el('span', null, `${c ? c.name : 'عضو'} بيرد مكانه…`));
+  }
+  if (act.childNodes.length) wrap.appendChild(act);
+  return wrap;
+}
+
 /* ---------- streaming ---------- */
 function patchStreaming(msg) {
   const node = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .text`);
@@ -464,13 +601,20 @@ async function attemptReply(member, model, ctx, key) {
   streaming = { controller, msgId: msg.id };
   setSendState();
   let text = '';
+  const meta = {};
+  let timedOut = false;
+  let idle = null;
+  const bump = (ms) => { clearTimeout(idle); idle = setTimeout(() => { timedOut = true; controller.abort(); }, ms); };
+  bump(25000);
   try {
     for await (const chunk of streamReply({
       provider: member.provider, key, model,
       system: systemFor(member), messages: ctx.messages, signal: controller.signal,
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
-      maxTokens: MAXTOK[member.perm?.length] ?? 2048
+      maxTokens: MAXTOK[member.perm?.length] ?? 2048,
+      meta
     })) {
+      bump(20000);
       text += chunk;
       msg.text = text;
       patchStreaming(msg);
@@ -478,6 +622,8 @@ async function attemptReply(member, model, ctx, key) {
     if (!text.trim()) throw new Error('الموديل مردّش بأي كلام.');
     msg.status = 'done';
     msg.model = model;
+    recordUse(member.provider, model);
+    if (meta.rate) setLimit(member.provider + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
     save();
     patchStreaming(msg);
@@ -485,12 +631,13 @@ async function attemptReply(member, model, ctx, key) {
     return { ok: true, msgId: msg.id, text };
   } catch (e) {
     msg.status = 'error';
-    msg.error = friendlyError(e);
+    msg.error = timedOut ? 'المزود مش بيرد — استنيت 20 ثانية ووقفت.' : friendlyError(e);
     msg.text = '';
     save();
     renderMessages();
-    return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error };
+    return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error, kind: timedOut ? 'timeout' : (e && e.kind) };
   } finally {
+    clearTimeout(idle);
     streaming = null;
     setSendState();
   }
@@ -512,7 +659,7 @@ async function modelFallback(member, res, attempt) {
 async function respond(member, opts = {}) {
   const key = (state.keys[member.provider] || '').trim();
   if (!key) {
-    toast(`${member.name} محتاج مفتاح ${PROVIDERS[member.provider]?.short || member.provider}`, 'err');
+    failMember(member, { kind: 'nokey' });
     return false;
   }
   await ensureModel(member);
@@ -533,7 +680,7 @@ async function respond(member, opts = {}) {
   let model = member.model;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const res = await attemptReply(member, model, { messages, replyTo: opts.replyTo }, keys[keyIdx % keys.length]);
-    if (!res.ok && (res.status === 429 || /مزنوقة/.test(res.error || '')) && keys.length > 1 && keyIdx < keys.length - 1) {
+    if (!res.ok && (res.status === 429 || res.kind === 'key' || /مزنوقة/.test(res.error || '')) && keys.length > 1 && keyIdx < keys.length - 1) {
       const i = state.messages.findIndex((m) => m.id === res.msgId);
       if (i >= 0) state.messages.splice(i, 1);
       keyIdx += 1;
@@ -542,7 +689,10 @@ async function respond(member, opts = {}) {
     }
     if (res.ok) { buildRoomMemory(); logSelf(member, res.text || ''); return true; }
     const next = await modelFallback(member, res, attempt);
-    if (!next || next === model) return true;
+    if (!next || next === model) {
+      failMember(member, { kind: res.kind, model, msgId: res.msgId });
+      return true;
+    }
     const i = state.messages.findIndex((m) => m.id === res.msgId);
     if (i >= 0) state.messages.splice(i, 1);
     member.model = next;
@@ -791,6 +941,8 @@ function renderAll() {
 function wire() {
   $('#btnPreview').innerHTML = ICON.eye;
   $('#btnPreview').onclick = () => openPreview(lastCode(), 'المعاينة');
+  $('#btnUsage').innerHTML = ICON.gauge;
+  $('#btnUsage').onclick = openUsage;
   $('#btnMembers').innerHTML = ICON.users;
   $('#btnSettings').innerHTML = ICON.gear;
   $('#sheetClose').innerHTML = ICON.close;
@@ -1519,8 +1671,209 @@ async function syncProvider(pid) {
 }
 
 /* ----- settings ----- */
+
+/* ----- usage page ----- */
+function quotaTone(used, limit) {
+  if (!Number.isFinite(limit) || !limit) return { c: 'var(--text-3)', pct: null };
+  const pct = Math.max(0, Math.min(100, (used / limit) * 100));
+  const left = limit - used;
+  const c = left <= 0 || pct >= 90 ? 'var(--danger)' : pct >= 70 ? 'var(--warn)' : 'var(--accent)';
+  return { c, pct };
+}
+
+function clockOf(ts) {
+  return new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+function keyLine(pid) {
+  const n = keysFor(pid).length;
+  if (!n) return 'مفيش مفتاح';
+  const spares = n - 1;
+  return spares ? `مفتاح أساسي + ${spares} احتياطي` : 'مفتاح واحد';
+}
+
+function keyTail(k) {
+  return '••••' + String(k).slice(-4);
+}
+
+function modelRow(pid, row, extra) {
+  const wrap = el('div', 'umodelwrap');
+  const line = el('div', 'umodel');
+  const mark = el('span', 'ulogo sm');
+  mark.innerHTML = LOGOS[logoKey({ provider: pid, model: row.id })] || '';
+  const mid = el('div', 'umid');
+  const who = row.who.length ? ` · ${row.who.join(' + ')}` : '';
+  mid.innerHTML = `<b>${esc(modelLabel(pid, row.id))}</b><span>${esc(row.id + who)}</span>`;
+  const stat = el('div', 'umstat');
+  stat.innerHTML = `<b>${row.n}</b><span>رسالة النهاردة</span>`;
+  line.append(mark, mid, stat);
+  wrap.appendChild(line);
+  if (extra) wrap.appendChild(el('div', 'uline', extra));
+  return wrap;
+}
+
+function uqHead(pre, tail, post, rightHtml) {
+  const head = el('div', 'uqhead');
+  const left = el('span', 'uqname');
+  left.appendChild(document.createTextNode(pre + ' '));
+  left.appendChild(el('b', null, esc(tail)));
+  if (post) left.appendChild(document.createTextNode(' · ' + post));
+  head.appendChild(left);
+  if (rightHtml) head.appendChild(el('span', 'uqright', rightHtml));
+  return head;
+}
+
+function quotaLine(pre, tail, used, limit) {
+  const tone = quotaTone(used, limit);
+  const left = Math.max(0, limit - used);
+  const box = el('div', 'uq');
+  box.appendChild(uqHead(pre, tail, 'موديلات مجانية',
+    `<span style="color:${tone.c}">${left <= 0 ? 'خلص' : 'فاضل ' + left}</span>`));
+  box.appendChild(el('div', 'uqnum', `<b style="color:${tone.c}">${used}</b><span>من ${limit} النهاردة</span>`));
+  const bar = el('div', 'ubar');
+  const fill = el('i');
+  fill.style.width = tone.pct + '%';
+  fill.style.background = tone.c;
+  bar.appendChild(fill);
+  box.appendChild(bar);
+  return box;
+}
+
+async function fillOpenRouterQuota(node) {
+  const keys = keysFor('openrouter');
+  if (!keys.length) {
+    node.className = 'ureal note';
+    node.innerHTML = '<span>مفيش مفتاح محفوظ، فمش قادرين نسأل OpenRouter. حطّ المفتاح في الإعدادات.</span>';
+    return;
+  }
+  node.className = 'ureal loading';
+  node.textContent = 'بنسأل OpenRouter عن العدّاد…';
+  const out = await Promise.all(keys.map(async (k, i) => {
+    try { return { i, k, r: await readKeyUsage('openrouter', k) }; }
+    catch (e) { return { i, k, err: friendlyError(e) }; }
+  }));
+  node.className = 'ureal';
+  node.innerHTML = '';
+  const now = new Date();
+  const utcReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+    .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  for (const { i, k, r, err } of out) {
+    const tail = keyTail(k);
+    const pre = i ? 'احتياطي' : 'أساسي';
+    if (err) {
+      const cached = getLimit('openrouter:' + tail);
+      const box = el('div', 'uq');
+      box.appendChild(uqHead(pre, tail, 'مفتاح', '<span class="ubad">معرفتش أقرا</span>'));
+      box.appendChild(el('div', 'uqnote',
+        esc(err) + (cached && cached.free ? ` · آخر قراءة ${clockOf(cached.at)}: ${cached.free.used} من ${cached.free.limit}` : '')));
+      node.appendChild(box);
+      continue;
+    }
+    if (r.free && r.free.limit) {
+      setLimit('openrouter:' + tail, { free: r.free });
+      node.appendChild(quotaLine(pre, tail, r.free.used, r.free.limit));
+      continue;
+    }
+    if (r.limit != null) {
+      const left = r.remaining != null ? r.remaining : Math.max(0, r.limit - (r.usage || 0));
+      const box = el('div', 'uq');
+      box.appendChild(uqHead(pre, tail, 'رصيد المفتاح', `<span>فاضل $${left.toFixed(2)}</span>`));
+      box.appendChild(el('div', 'uqnote', `سقف المفتاح من OpenRouter نفسه: $${r.limit.toFixed(2)}، ومش رصيد الحساب كله.`));
+      node.appendChild(box);
+      continue;
+    }
+    const box = el('div', 'uq');
+    box.appendChild(uqHead(pre, tail, 'مفتاح', '<span>مفيش سقف</span>'));
+    box.appendChild(el('div', 'uqnote', 'OpenRouter مش بيرجّع عدّاد للمفتاح ده: مفيش سقف مخصص عليه، ومش داخل في حد الموديلات المجانية.'));
+    node.appendChild(box);
+  }
+  node.appendChild(el('div', 'uqnote',
+    `الرقم من OpenRouter نفسه، وبيتصفّر ${utcReset} بتوقيتك (نص الليل UTC). العدّاد على مستوى الحساب، فلو المفتاحين لنفس الحساب الرقم واحد. المعلن عندهم كمان: 20 طلب في الدقيقة للموديلات المجانية.`));
+}
+
+function openUsage() {
+  const box = el('div', 'usage');
+  const now = new Date();
+  const dayLabel = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' }).format(now);
+  const localReset = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  box.appendChild(el('p', 'ulead',
+    `النهاردة ${esc(dayLabel)}. كل موديل في الغرفة واستخدامه، وفاضل كام لو المزود بيقوله. اللي مش من المزود مكتوب جنبه إنه من عداد التطبيق.`));
+
+  const groups = [];
+  for (const pid of PROVIDER_ORDER) {
+    const models = [];
+    const seen = new Map();
+    for (const m of state.members) {
+      if (m.provider !== pid || !m.model) continue;
+      if (seen.has(m.model)) { seen.get(m.model).who.push(m.name); continue; }
+      const row = { id: m.model, who: [m.name], n: 0 };
+      seen.set(m.model, row);
+      models.push(row);
+    }
+    models.forEach((r) => { r.n = usedToday(pid, r.id); });
+    models.sort((a, b) => b.n - a.n || a.id.localeCompare(b.id));
+    groups.push({ pid, models, total: models.reduce((a, r) => a + r.n, 0), real: QUOTA[pid].real === true && hasKey(pid) });
+  }
+  groups.sort((a, b) => (b.real - a.real) || (b.total - a.total));
+
+  for (const g of groups) {
+    const p = PROVIDERS[g.pid];
+    const card = el('section', 'ucard');
+
+    const head = el('div', 'uhead');
+    const lg = el('span', 'ulogo');
+    lg.innerHTML = LOGOS[logoKey({ provider: g.pid })] || '';
+    const nm = el('div', 'uname');
+    nm.innerHTML = `<b>${esc(p.name)}</b><span>${esc(keyLine(g.pid))}</span>`;
+    head.append(lg, nm);
+    card.appendChild(head);
+
+    const real = el('div', 'ureal');
+    if (g.pid === 'openrouter') {
+      card.appendChild(real);
+      fillOpenRouterQuota(real);
+    } else {
+      real.className = 'ureal note';
+      real.innerHTML = `<span>${esc(QUOTA[g.pid].note)}</span>`
+        + (QUOTA[g.pid].limitsUrl ? `<div class="uqnote">${esc(QUOTA[g.pid].limitsUrl)}</div>` : '');
+      card.appendChild(real);
+    }
+
+    card.appendChild(el('div', 'ucap', 'الرسايل النهاردة — عداد التطبيق'));
+    const list = el('div', 'umodels');
+    if (!g.models.length) list.appendChild(el('div', 'uempty', 'مفيش موديل من المزود ده في الغرفة.'));
+    for (const row of g.models) {
+      let extra = '';
+      if (g.pid === 'anthropic') {
+        const snap = getLimit('anthropic:' + row.id);
+        const rate = snap && snap.rate;
+        if (rate && rate.reqLeft != null) {
+          extra = `فاضل ${rate.reqLeft}${rate.reqLimit ? ' من ' + rate.reqLimit : ''} في الدقيقة — من هيدر آخر رد (${clockOf(snap.at)}).`;
+        } else {
+          extra = 'لسه مفيش رد اتبعت من الموديل ده بعد، فمفيش قراءة من عندهم.';
+        }
+      }
+      list.appendChild(modelRow(g.pid, row, extra));
+    }
+    card.appendChild(list);
+    box.appendChild(card);
+  }
+
+  box.appendChild(el('p', 'uqnote',
+    `عداد التطبيق بيعدّ الردود اللي وصلت فعلًا من كل موديل على الجهاز ده، وبيتصفّر ${localReset} بتوقيتك. مش رقم من المزود.`));
+
+  openSheet('الاستخدام', box);
+}
+
 function openSettings(focusProvider) {
   const box = el('div');
+
+  const usageBtn = el('button', 'btn block', 'الاستخدام — كل موديل وفاضل كام');
+  usageBtn.style.marginBottom = '14px';
+  usageBtn.onclick = openUsage;
+  box.appendChild(usageBtn);
 
   const keysCard = el('div', 'card');
   keysCard.appendChild(el('h3', null, 'المفاتيح'));
