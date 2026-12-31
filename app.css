@@ -1351,3 +1351,11 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .morebtn:hover{text-decoration:underline}
 
 .loopnote{margin-top:6px;font-size:11px;color:var(--text-3);line-height:1.6}
+
+/* the + opens this, so it is never a dead button */
+.acctform{margin:0 0 12px;padding:12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line-2)}
+.acctform .flabel{font-size:11.5px;color:var(--text-2);margin-bottom:6px}
+.acctform .input{margin-bottom:8px}
+.acctform .frow{display:flex;gap:8px}
+.acctform .frow .btn{flex:1}
+.hintline.bad{color:var(--danger)}

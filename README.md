@@ -84,3 +84,24 @@ node tests/smoke.mjs  # يفتح Chrome على المنفذ 8123 ويختبر ا
 زر المعاينة في الهيدر بيفتح إطار sandbox جوّه التطبيق، وفيه محرّر كود. أي رسالة فيها بلوك كود HTML/CSS/JS بيظهر لها «اعرض النتيجة في معاينة».
 
 اللي بيشتغل: HTML وCSS وJS عادي، وأي مكتبة بتتحمّل من CDN. اللي مش بيشتغل: أي حاجة محتاجة build (npm/React/Vite)، أو محرك أصلي، أو وصول لملفات الجهاز — الإطار معزول (`sandbox` من غير `allow-same-origin`).
+
+## حسابات Claude: العقد بين الغرفة والإضافة
+
+الغرفة مفيهاش حساب Claude من جوّه. الحسابات بتيجي من إضافة المتصفح، والإضافة بتنزّل على الصفحة
+كائن واحد بالشكل ده بالظبط. أي إضافة تلتزم بيه بتشتغل من غير أي تعديل في الغرفة:
+
+```js
+window.__ghurfaClaude = {
+  accounts() { return [ { id, label, email, ok, remaining, blockedUntil, when } ]; },
+  keyFor(id) { return '<the key the extension holds for this account>'; },
+  signIn(email) { return Promise },   // يفتح تسجيل دخول للحساب ده
+  addCurrent() { return Promise },    // بديل: يضيف الحساب اللي فاتح دلوقتي
+  remove(id) { return Promise }
+};
+```
+
+- `accounts()` هو المصدر الوحيد للحقيقة: اللي مش موجود فيه بيتشال من الغرفة.
+- `remaining` ممكن يكون رقم، أو `{used, total}`، أو `{percent}` — الغرفة بتحوّلها لعرض واحد.
+- لو `signIn` مش موجودة، الغرفة بتستخدم `addCurrent` وبس، وبتقول للمستخدم كده.
+- زر + في نافذة «حسابات Claude» بيفتح نفس الاستمارة (إيميل + «سجل دخول») وبيستخدم `signIn`
+  لو موجودة، فالشكل والسلوك واحد في المكانين.

@@ -1467,9 +1467,76 @@ function openAccountsDialog() {
 
   const addBtn = el('button', 'acctadd');
   addBtn.innerHTML = '<span class="plus">+</span><span>ضيف حساب</span>';
-  addBtn.onclick = () => { claudeAddCurrent().then(() => paint()); };
   dlg.appendChild(addBtn);
   dlg.appendChild(el('div', 'dlgnote', 'كل حساب بيبقى عضو لوحده في الغرفة، بحدوده ودوره.'));
+
+  // the + opens the sign-in form itself. It never sits there doing nothing: with no extension
+  // in the browser it says exactly that, in one line, and what to do about it.
+  const form = el('div', 'acctform');
+  form.hidden = true;
+  const fLabel = el('div', 'flabel', 'إيميل حساب Claude');
+  const email = el('input', 'input');
+  email.type = 'email';
+  email.dir = 'ltr';
+  email.placeholder = 'name@example.com';
+  email.autocomplete = 'off';
+  email.spellcheck = false;
+  const fRow = el('div', 'frow');
+  const go = el('button', 'btn block', 'سجل دخول');
+  const cancel = el('button', 'btn sm', 'إلغاء');
+  fRow.append(go, cancel);
+  const fLine = el('div', 'hintline');
+  form.append(fLabel, email, fRow, fLine);
+  addBtn.after(form);
+
+  const paintExt = () => {
+    const ext = claudeExt();
+    if (!ext) {
+      fLine.className = 'hintline bad';
+      fLine.textContent = 'مفيش إضافة Claude في المتصفح ده. الحسابات بتيجي منها، فسطّبها الأول وبعدها سجّل دخول من هنا — من غيرها مفيش حساب يتضاف.';
+      go.disabled = true;
+      email.disabled = true;
+    } else {
+      fLine.className = 'hintline';
+      fLine.textContent = typeof ext.signIn === 'function'
+        ? 'اكتب إيميل الحساب، وهنفتح تسجيل الدخول بتاعه في الإضافة.'
+        : 'الإضافة موجودة بس مش بتعرف تسجّل دخول لوحدها — دوس «سجل دخول» وهنضيف الحساب اللي فاتح فيها دلوقتي.';
+      go.disabled = false;
+      email.disabled = false;
+    }
+  };
+
+  addBtn.onclick = () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) { paintExt(); setTimeout(() => { if (!email.disabled) email.focus(); }, 60); }
+  };
+  cancel.onclick = () => { form.hidden = true; email.value = ''; };
+  go.onclick = async () => {
+    const v = email.value.trim();
+    const ext = claudeExt();
+    if (!ext) { paintExt(); return; }
+    go.disabled = true;
+    go.textContent = 'بيسجّل…';
+    try {
+      if (typeof ext.signIn === 'function') {
+        if (!v) { fLine.className = 'hintline bad'; fLine.textContent = 'اكتب الإيميل الأول.'; go.disabled = false; go.textContent = 'سجل دخول'; return; }
+        await ext.signIn(v);
+      } else {
+        await ext.addCurrent();
+      }
+      await syncClaudeAccounts();
+      form.hidden = true;
+      email.value = '';
+      paint();
+      toast('اتضاف حساب Claude');
+    } catch (e) {
+      fLine.className = 'hintline bad';
+      fLine.textContent = friendlyError(e);
+    } finally {
+      go.disabled = false;
+      go.textContent = 'سجل دخول';
+    }
+  };
 
   const list = el('div', 'acctlist');
   dlg.appendChild(list);
@@ -1478,7 +1545,7 @@ function openAccountsDialog() {
     list.innerHTML = '';
     const accs = state.members.filter((m) => m.acctId);
     if (!accs.length) {
-      list.appendChild(el('div', 'dlgempty', 'مفيش حساب متضاف. دوس + فوق وضيف اللي فاتح دلوقتي.'));
+      list.appendChild(el('div', 'dlgempty', 'مفيش حساب متضاف. دوس + فوق، اكتب إيميل الحساب، واضغط «سجل دخول».'));
       return;
     }
     for (const m of accs) {
@@ -1526,12 +1593,16 @@ function openAccountsDialog() {
   requestAnimationFrame(() => wrap.classList.add('in'));
 }
 
-async function claudeAddCurrent() {
+// one door for adding an account: the dialog's form uses the extension's own sign-in when it
+// has one, and falls back to "add the account open right now" when it does not
+async function claudeAddCurrent(email) {
   const ext = claudeExt();
-  if (!ext || typeof ext.addCurrent !== 'function') { toast('الإضافة من الإضافة نفسها — مش متاحة هنا', 'err'); return; }
-  try { await ext.addCurrent(); } catch (e) { toast(friendlyError(e), 'err'); }
+  if (!ext) return { ok: false, error: 'مفيش إضافة Claude في المتصفح ده' };
+  if (email && typeof ext.signIn === 'function') await ext.signIn(String(email).trim());
+  else if (typeof ext.addCurrent === 'function') await ext.addCurrent();
+  else return { ok: false, error: 'الإضافة مش بتعرف تضيف حساب' };
   await syncClaudeAccounts();
-  toast('اتضاف حساب Claude');
+  return { ok: true };
 }
 
 async function claudeRemove(id) {
