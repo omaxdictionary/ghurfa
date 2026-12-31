@@ -70,21 +70,21 @@ function renderTyping() {
   const ids = [...typingSet].filter((id) => memberById(id));
   box.innerHTML = '';
   if (!ids.length) { box.classList.remove('on', 'multi'); typingOpen = false; return; }
-  const names = ids.map((id) => memberById(id).name);
+  const many = ids.length > 1;
+  const first = memberById(ids[0]);
   const stack = el('span', 'tstack');
   ids.slice(0, 4).forEach((id) => {
     const a = avatar(memberById(id), 18);
     a.classList.add('tav');
     stack.appendChild(a);
   });
-  const many = ids.length > 1;
-  const label = many && !typingOpen
-    ? `${ids.length} بيكتبوا…`
-    : `${names.join('، ')} ${many ? 'بيكتبوا' : 'بيكتب'}…`;
-  box.append(stack, el('span', 'tlabel', esc(label)));
-  const dots = el('span', 'tdots');
+  box.appendChild(stack);
+  if (many) box.appendChild(el('span', 'tcount', String(ids.length)));
+  const dots = el('span', 'tdots' + (many ? ' neutral' : ''));
+  dots.style.setProperty('--dc', first.color || 'var(--text-3)');
   dots.innerHTML = '<i></i><i></i><i></i>';
   box.appendChild(dots);
+  if (many && typingOpen) box.appendChild(el('span', 'tlabel', esc(ids.map((id) => memberById(id).name).join('، '))));
   box.classList.add('on');
   box.classList.toggle('multi', many);
   box.onclick = () => { if (!many) return; typingOpen = !typingOpen; renderTyping(); };
@@ -98,7 +98,6 @@ function renderReplyBar() {
   const qm = q.memberId ? memberById(q.memberId) : null;
   const who = q.role === 'user' ? (state.owner.name || 'أنت') : (qm ? qm.name : 'عضو');
   bar.hidden = false;
-  bar.style.setProperty('--qc', qm ? qm.color : 'var(--accent)');
   const txt = el('div', 'rbtxt');
   txt.innerHTML = `<b>رد على ${esc(who)}</b><span>${esc(String(q.text || '').slice(0, 110))}</span>`;
   const x = el('button', 'icon-btn ghost rbclose');
@@ -244,7 +243,6 @@ function msgNode(m) {
       const qm = q.memberId ? memberById(q.memberId) : null;
       const who = q.role === 'user' ? (state.owner.name || 'أنت') : (qm ? qm.name : 'عضو');
       const quote = el('div', 'quote');
-      quote.style.setProperty('--qc', qm ? qm.color : 'var(--accent)');
       quote.innerHTML = `<b>${esc(who)}</b> · ${esc(String(q.text || '').slice(0, 120))}`;
       quote.onclick = () => jumpToMessage(q.id);
       body.appendChild(quote);
