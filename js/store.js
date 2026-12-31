@@ -38,7 +38,8 @@ function seed() {
     models: {},
     verified: {},
     memory: {},
-    room: { anchors: [], topics: [], recent: '', at: 0 },
+    room: { anchors: [], topics: [], recent: '', at: 0, manual: { anchors: [], topics: [] }, hide: [] },
+    memoryOn: true,
     selfLog: {},
     usage: { day: '', models: {} },
     limits: {},
@@ -107,7 +108,10 @@ function load() {
     s.supervision = s.supervision || { on: false, memberId: null };
     s.models = s.models || {};
     s.memory = s.memory || {};
-    s.room = Object.assign({ anchors: [], topics: [], recent: '', at: 0 }, s.room || {});
+    s.room = Object.assign({ anchors: [], topics: [], recent: '', at: 0, manual: { anchors: [], topics: [] }, hide: [] }, s.room || {});
+    s.room.manual = Object.assign({ anchors: [], topics: [] }, s.room.manual || {});
+    s.room.hide = Array.isArray(s.room.hide) ? s.room.hide : [];
+    s.memoryOn = s.memoryOn !== false;
     s.selfLog = s.selfLog || {};
     s.usage = Object.assign({ day: '', models: {} }, s.usage || {});
     s.limits = s.limits || {};

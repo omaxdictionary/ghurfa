@@ -396,12 +396,24 @@ function topicsOf(rows) {
 }
 
 function buildRoomMemory() {
+  const prev = state.room || {};
+  const manual = Object.assign({ anchors: [], topics: [] }, prev.manual || {});
+  const hide = new Set(Array.isArray(prev.hide) ? prev.hide : []);
   const rows = state.messages.filter((m) => m.role !== 'notice' && m.status === 'done' && m.text);
-  if (!rows.length) { state.room = { anchors: [], topics: [], recent: '', at: Date.now() }; save(); return; }
-  const anchors = rows.slice(0, ANCHOR_COUNT).map(lineOf);
+  const base = { manual, hide: [...hide], at: Date.now(), turns: rows.length };
+  if (!rows.length) {
+    state.room = Object.assign(base, { anchors: manual.anchors.slice(), topics: manual.topics.slice(), recent: manual.summary != null ? manual.summary : '' });
+    save();
+    return;
+  }
+  const anchorsComputed = rows.slice(0, ANCHOR_COUNT).map(lineOf).filter((a) => !hide.has(a));
   const older = rows.slice(0, Math.max(0, rows.length - 12)).slice(-26).map(lineOf).join('\n');
-  const recent = older.length > RECENT_CHARS ? '…' + older.slice(older.length - RECENT_CHARS) : older;
-  state.room = { anchors, topics: topicsOf(rows), recent, at: Date.now(), turns: rows.length };
+  const recentComputed = older.length > RECENT_CHARS ? '…' + older.slice(older.length - RECENT_CHARS) : older;
+  state.room = Object.assign(base, {
+    anchors: [...manual.anchors, ...anchorsComputed],
+    topics: [...manual.topics, ...topicsOf(rows).filter((t) => !hide.has(t))],
+    recent: manual.summary != null ? manual.summary : recentComputed
+  });
   save();
 }
 
@@ -449,7 +461,7 @@ function systemFor(member) {
     lines.push(mine.map((t) => `- ${t}`).join('\n'));
   }
   const room = state.room || {};
-  if ((room.topics && room.topics.length) || (room.anchors && room.anchors.length)) {
+  if (state.memoryOn !== false && ((room.topics && room.topics.length) || (room.anchors && room.anchors.length) || room.recent)) {
     lines.push('ذاكرة الغرفة — موضوع الغرفة من الأول ولسه محفوظ:');
     if (room.topics && room.topics.length) lines.push('المواضيع المتكررة: ' + room.topics.join('، '));
     if (room.anchors && room.anchors.length) {
@@ -1775,6 +1787,157 @@ async function syncProvider(pid) {
 
 /* ----- settings ----- */
 
+
+/* ----- room memory page ----- */
+function memList(kind, items, rerender) {
+  const wrap = el('div', 'memlist');
+  const manual = (state.room?.manual?.[kind] || []);
+  if (!items.length) wrap.appendChild(el('div', 'uempty', kind === 'anchors' ? 'مفيش سطور محفوظة.' : 'مفيش مواضيع محفوظة.'));
+  items.forEach((val, i) => {
+    const row = el('div', 'memrow');
+    const txt = el('div', 'memtxt', esc(val));
+    const edit = el('button', 'icon-btn ghost mbtn');
+    edit.innerHTML = ICON.edit;
+    edit.setAttribute('aria-label', 'تعديل');
+    const del = el('button', 'icon-btn ghost mbtn');
+    del.innerHTML = ICON.trash;
+    del.setAttribute('aria-label', 'مسح');
+    edit.onclick = () => {
+      row.innerHTML = '';
+      const inp = el('textarea', 'input meminput');
+      inp.value = val;
+      inp.rows = 2;
+      const saveBtn = el('button', 'btn sm', 'حفظ');
+      const cancel = el('button', 'btn sm', 'إلغاء');
+      saveBtn.onclick = () => {
+        const next = inp.value.trim();
+        dropMem(kind, val);
+        if (next) pushMem(kind, next);
+        buildRoomMemory();
+        rerender();
+      };
+      cancel.onclick = rerender;
+      const acts = el('div', 'row memacts');
+      acts.append(saveBtn, cancel);
+      row.append(inp, acts);
+    };
+    del.onclick = () => { dropMem(kind, val); buildRoomMemory(); rerender(); };
+    row.append(txt, edit, del);
+    wrap.appendChild(row);
+  });
+  const add = el('button', 'btn sm memadd', kind === 'anchors' ? '+ ضيف سطر' : '+ ضيف موضوع');
+  add.onclick = () => {
+    const v = window.prompt(kind === 'anchors' ? 'اكتب السطر اللي عايز الأعضاء يفتكروه' : 'اكتب الموضوع');
+    if (!v || !v.trim()) return;
+    pushMem(kind, v.trim());
+    buildRoomMemory();
+    rerender();
+  };
+  wrap.appendChild(add);
+  return wrap;
+}
+
+function pushMem(kind, val) {
+  state.room = state.room || {};
+  state.room.manual = Object.assign({ anchors: [], topics: [] }, state.room.manual || {});
+  const list = state.room.manual[kind] || (state.room.manual[kind] = []);
+  if (!list.includes(val)) list.push(val);
+  save(true);
+}
+
+function dropMem(kind, val) {
+  state.room = state.room || {};
+  const manual = state.room.manual || (state.room.manual = { anchors: [], topics: [] });
+  const list = manual[kind] || [];
+  if (list.includes(val)) { manual[kind] = list.filter((x) => x !== val); save(true); return; }
+  state.room.hide = Array.isArray(state.room.hide) ? state.room.hide : [];
+  if (!state.room.hide.includes(val)) state.room.hide.push(val);
+  save(true);
+}
+
+function memoryPreview() {
+  const room = state.room || {};
+  const out = [];
+  out.push('ذاكرة الغرفة — موضوع الغرفة من الأول ولسه محفوظ:');
+  if (room.topics?.length) out.push('المواضيع المتكررة: ' + room.topics.join('، '));
+  if (room.anchors?.length) { out.push('بداية الموضوع:'); room.anchors.forEach((a) => out.push('- ' + a)); }
+  if (room.recent) { out.push('حاجات فاتت قبل آخر شوية رسايل:'); out.push(room.recent); }
+  return out.join('\n');
+}
+
+function openRoomMemory() {
+  buildRoomMemory();
+  let renderBody = () => {};
+  const box = el('div', 'mem');
+
+  const sw = el('div', 'memsw');
+  const swTxt = el('div', 'memswtxt');
+  swTxt.innerHTML = '<b>ذاكرة الغرفة شغالة</b><span>لما تقفلها، مفيش حاجة من اللي فات بتروح للأعضاء — كل رد يبقى على آخر الرسايل بس.</span>';
+  sw.append(swTxt, switchBtn(state.memoryOn !== false, (on) => {
+    state.memoryOn = on;
+    save(true);
+    toast(on ? 'الذاكرة رجعت شغالة' : 'الذاكرة اتقفلت');
+    renderBody();
+  }));
+  box.appendChild(sw);
+
+  const body = el('div');
+  box.appendChild(body);
+
+  const render = () => {
+    const room = state.room || {};
+    body.innerHTML = '';
+    body.appendChild(el('div', 'memsec', 'بداية الموضوع'));
+    body.appendChild(memList('anchors', room.anchors || [], render));
+
+    body.appendChild(el('div', 'memsec', 'المواضيع'));
+    body.appendChild(memList('topics', room.topics || [], render));
+
+    body.appendChild(el('div', 'memsec', 'الملخص'));
+    const ta = el('textarea', 'input memsum');
+    ta.rows = 4;
+    ta.value = room.recent || '';
+    ta.placeholder = 'ملخص اللي فات…';
+    const saveBtn = el('button', 'btn sm', 'احفظ الملخص');
+    saveBtn.onclick = () => {
+      state.room.manual = Object.assign({ anchors: [], topics: [] }, state.room.manual || {});
+      state.room.manual.summary = ta.value.trim();
+      buildRoomMemory();
+      render();
+      toast('الملخص اتحفظ');
+    };
+    const auto = el('button', 'btn sm', 'رجّع التلقائي');
+    auto.onclick = () => {
+      if (state.room.manual) delete state.room.manual.summary;
+      save(true);
+      buildRoomMemory();
+      render();
+      toast('بقى تلقائي تاني');
+    };
+    const row = el('div', 'row memacts');
+    row.append(saveBtn, auto);
+    body.append(ta, row);
+
+    body.appendChild(el('div', 'memsec', 'ده اللي العضو بيشوفه بالظبط'));
+    const pre = el('pre', 'memprev', esc(state.memoryOn === false ? 'الذاكرة مقفولة — مفيش حاجة بتتبعت.' : memoryPreview()));
+    body.appendChild(pre);
+
+    let armed = false;
+    const clear = el('button', 'btn danger block memclear', 'امسح الذاكرة كلها');
+    clear.onclick = () => {
+      if (!armed) { armed = true; clear.textContent = 'متأكد؟ اضغط تاني'; setTimeout(() => { armed = false; clear.textContent = 'امسح الذاكرة كلها'; }, 4000); return; }
+      state.room = { anchors: [], topics: [], recent: '', at: Date.now(), manual: { anchors: [], topics: [] }, hide: [] };
+      save(true);
+      render();
+      toast('الذاكرة اتمسحت');
+    };
+    body.appendChild(clear);
+  };
+  renderBody = render;
+  render();
+  openSheet('ذاكرة الغرفة', box);
+}
+
 /* ----- usage page ----- */
 function quotaTone(used, limit) {
   if (!Number.isFinite(limit) || !limit) return { c: 'var(--text-3)', pct: null };
@@ -1974,9 +2137,14 @@ function openSettings(focusProvider) {
   const box = el('div');
 
   const usageBtn = el('button', 'btn block', 'الاستخدام — كل موديل وفاضل كام');
-  usageBtn.style.marginBottom = '14px';
+  usageBtn.style.marginBottom = '8px';
   usageBtn.onclick = openUsage;
   box.appendChild(usageBtn);
+
+  const memBtn = el('button', 'btn block', 'ذاكرة الغرفة — اللي الأعضاء فاكرينه');
+  memBtn.style.marginBottom = '14px';
+  memBtn.onclick = openRoomMemory;
+  box.appendChild(memBtn);
 
   const keysCard = el('div', 'card');
   keysCard.appendChild(el('h3', null, 'المفاتيح'));

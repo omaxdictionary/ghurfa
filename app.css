@@ -751,3 +751,21 @@ html[data-theme="light"] .msg.brand-alibabacloud { --brand: #B34A00; }
 .msg .quote { cursor: pointer; }
 .msg.hl .text { box-shadow: 0 0 0 2px var(--line-2); }
 .replybar[hidden] { display: none; }
+
+/* ===== room memory page ===== */
+.mem { display: flex; flex-direction: column; gap: 12px; }
+.memsw { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); }
+.memswtxt { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.memswtxt b { font-size: 13px; font-weight: 600; }
+.memswtxt span { font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.memsec { font-size: 11px; color: var(--text-3); letter-spacing: .2px; margin: 6px 0 -4px; }
+.memlist { display: flex; flex-direction: column; gap: 6px; }
+.memrow { display: flex; align-items: flex-start; gap: 6px; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.memtxt { flex: 1; font-size: 12.5px; line-height: 1.6; color: var(--text); word-break: break-word; }
+.mbtn { width: 26px; height: 26px; flex: 0 0 auto; color: var(--text-3); }
+.memacts { margin-top: 6px; }
+.meminput { width: 100%; }
+.memsum { width: 100%; resize: vertical; line-height: 1.6; }
+.memadd { align-self: flex-start; }
+.memprev { margin: 0; padding: 11px 12px; border: 1px dashed var(--line-2); border-radius: var(--r-md); background: var(--surface-2); font-size: 11.5px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+.memclear { margin-top: 8px; }
