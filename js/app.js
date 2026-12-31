@@ -71,6 +71,19 @@ let openSheetClose = null;
 
 
 
+function isImageModel(member) {
+  return !!member && /image|imagen|nano-banana|dall-?e|flux|stable-diffusion|sdxl/i.test(String(member.model || ''));
+}
+
+function imagePlaceholder() {
+  const box = el('div', 'imgph');
+  const flow = el('span', 'imgflow');
+  const grid = el('span', 'imggrid');
+  for (let i = 0; i < 3; i += 1) grid.appendChild(el('i'));
+  box.append(flow, grid);
+  return box;
+}
+
 /* ---------- room director: who answers, and in what register ---------- */
 const RX_TECH = /كود|برمج|api|خطأ|ايرور|error|داتا|قاعدة بيانات|سيرفر|أداء|اداء|سبيد|تست|ديبلوي|باگ|bug|موديل|توكن|مفتاح|منطق|رياض|معادل|تحليل|أرشكتشر|دالة|function/i;
 const RX_BREADTH = /قارن|مقارنة|أفضل|افضل|ولا |فرق|ليه|إزاي|ازاي|كيف|خطة|خطط|تنظيم|استراتيج|رأيك|رايك|اقترح|شامل|مميزات|عيوب|كل حاجة|أكتر من|اكتر من/i;
@@ -419,10 +432,39 @@ function msgNode(m) {
     body.appendChild(chip);
   }
 
+  if (m.status === 'streaming') {
+    const live = el('div', 'live');
+    const dot = el('span', 'livedot');
+    const label = el('span', 'livelabel', esc(m.text ? 'بيكتب…' : 'بيفكر…'));
+    const meta = el('span', 'livemeta', m.text ? `${m.text.length} حرف` : '');
+    const chev = el('span', 'livechev', '⌄');
+    live.append(dot, label, meta, chev);
+    const steps = el('div', 'livesteps');
+    steps.hidden = true;
+    const paintSteps = () => {
+      steps.innerHTML = '';
+      for (const st of (m.steps || [])) {
+        const row = el('div', 'livestep');
+        row.innerHTML = `<span class="lst">${formatTime(st.t)}</span><span>${esc(st.label)}</span>`;
+        steps.appendChild(row);
+      }
+    };
+    live.onclick = () => {
+      steps.hidden = !steps.hidden;
+      if (!steps.hidden) paintSteps();
+      live.classList.toggle('open', !steps.hidden);
+    };
+    body.append(live, steps);
+  }
+
+  if (m.status === 'streaming' && !m.image && isImageModel(member)) {
+    body.appendChild(imagePlaceholder());
+  }
+
   const text = el('div', 'text');
   if (m.status === 'fail') {
     text.appendChild(failNode(m));
-  } else if (m.status === 'streaming' && !m.text) {
+  } else if (m.status === 'streaming' && !m.text && !isImageModel(member)) {
     const dots = el('span', 'dots');
     dots.style.setProperty('--c', member ? member.color : 'var(--text-3)');
     dots.innerHTML = '<i></i><i></i><i></i>';
@@ -432,6 +474,15 @@ function msgNode(m) {
   } else if (m.file && m.file.kind === 'text') {
     const cut = String(m.text || '').slice(0, 500);
     text.innerHTML = markdownish(cut) + (String(m.text || '').length > 500 ? '<div class="uqnote">… باقي الملف واصل للعضو كامل.</div>' : '');
+  } else if (m.image) {
+    const wrap = el('div', 'msgimg fade');
+    const img = el('img');
+    img.alt = 'صورة';
+    img.src = m.image;
+    img.onload = () => wrap.classList.add('in');
+    wrap.appendChild(img);
+    text.appendChild(wrap);
+    if (m.text) text.appendChild(el('div', 'imgcap', esc(m.text)));
   } else {
     text.innerHTML = markdownish(m.text || '');
     if (m.status === 'streaming') text.appendChild(el('span', 'caret'));
@@ -878,6 +929,22 @@ function patchStreaming(msg) {
     return;
   }
   node.innerHTML = markdownish(msg.text || '') + (msg.status === 'streaming' ? '<span class="caret"></span>' : '');
+  const wrap = dom.messages.querySelector(`.msg[data-id="${msg.id}"]`);
+  if (wrap) {
+    const label = wrap.querySelector('.livelabel');
+    if (label && msg.text) label.textContent = 'بيكتب…';
+    const meta = wrap.querySelector('.livemeta');
+    if (meta && msg.text) meta.textContent = `${msg.text.length} حرف`;
+    const open = wrap.querySelector('.livesteps');
+    if (open && !open.hidden) {
+      open.innerHTML = '';
+      for (const st of (msg.steps || [])) {
+        const row = el('div', 'livestep');
+        row.innerHTML = `<span class="lst">${formatTime(st.t)}</span><span>${esc(st.label)}</span>`;
+        open.appendChild(row);
+      }
+    }
+  }
   if (isAtBottom()) scrollToBottom(false);
 }
 
@@ -910,7 +977,9 @@ async function ensureModel(member) {
 async function attemptReply(member, model, ctx, key) {
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
-    text: '', status: 'streaming', replyTo: ctx.replyTo || null
+    text: '', status: 'streaming', replyTo: ctx.replyTo || null,
+    steps: [{ t: Date.now(), label: `بعت الطلب لـ ${PROVIDERS[member.provider]?.short || member.provider}` }],
+    image: null
   });
   renderMessages();
   const controller = new AbortController();
@@ -932,11 +1001,18 @@ async function attemptReply(member, model, ctx, key) {
       meta
     })) {
       bump(20000);
-      text += chunk;
-      msg.text = text;
+      if (typeof chunk === 'string') {
+        if (!text) msg.steps.push({ t: Date.now(), label: 'أول كلمة وصلت' });
+        text += chunk;
+        msg.text = text;
+      } else if (chunk && chunk.image) {
+        msg.steps.push({ t: Date.now(), label: 'الصورة وصلت' });
+        msg.image = chunk.image;
+      }
       patchStreaming(msg);
     }
-    if (!text.trim()) throw new Error('الموديل مردّش بأي كلام.');
+    if (!text.trim() && !msg.image) throw new Error('الموديل مردّش بأي كلام.');
+    msg.steps.push({ t: Date.now(), label: `خلص (${text.trim().length} حرف)` });
     msg.status = 'done';
     msg.model = model;
     recordUse(member.provider, model);

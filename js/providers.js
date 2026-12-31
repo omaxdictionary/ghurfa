@@ -178,6 +178,11 @@ export const PROVIDERS = {
         const parts = j?.candidates?.[0]?.content?.parts || [];
         for (const p of parts) {
           if (p.text) { any = true; yield p.text; }
+          const inline = p.inlineData || p.inline_data;
+          if (inline && inline.data) {
+            any = true;
+            yield { image: `data:${inline.mimeType || inline.mime_type || 'image/png'};base64,${inline.data}` };
+          }
         }
         const block = j?.promptFeedback?.blockReason;
         if (block && !any) throw new Error('الموديل رفض يرد على الرسالة دي (فلتر المحتوى).');
