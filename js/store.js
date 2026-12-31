@@ -40,6 +40,8 @@ function seed() {
     memory: {},
     room: { anchors: [], topics: [], recent: '', at: 0, manual: { anchors: [], topics: [] }, hide: [] },
     memoryOn: true,
+    tone: 50,
+    strict: false,
     selfLog: {},
     usage: { day: '', models: {} },
     limits: {},
@@ -112,6 +114,8 @@ function load() {
     s.room.manual = Object.assign({ anchors: [], topics: [] }, s.room.manual || {});
     s.room.hide = Array.isArray(s.room.hide) ? s.room.hide : [];
     s.memoryOn = s.memoryOn !== false;
+    s.tone = Number.isFinite(Number(s.tone)) ? Math.max(0, Math.min(100, Number(s.tone))) : 50;
+    s.strict = !!s.strict;
     s.selfLog = s.selfLog || {};
     s.usage = Object.assign({ day: '', models: {} }, s.usage || {});
     s.limits = s.limits || {};

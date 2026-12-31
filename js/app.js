@@ -70,6 +70,79 @@ let openSheetClose = null;
 
 
 
+
+/* ---------- room director: who answers, and in what register ---------- */
+const RX_TECH = /كود|برمج|api|خطأ|ايرور|error|داتا|قاعدة بيانات|سيرفر|أداء|اداء|سبيد|تست|ديبلوي|باگ|bug|موديل|توكن|مفتاح|منطق|رياض|معادل|تحليل|أرشكتشر|دالة|function/i;
+const RX_BREADTH = /قارن|مقارنة|أفضل|افضل|ولا |فرق|ليه|إزاي|ازاي|كيف|خطة|خطط|تنظيم|استراتيج|رأيك|رايك|اقترح|شامل|مميزات|عيوب|كل حاجة|أكتر من|اكتر من/i;
+const RX_PLAY = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|هزار|نكتة|بهزر|بضحك|يا شباب|ياشباب|ههه+|جامد|فشيخ|عبيط|ياض|يابا/iu;
+const RX_EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
+
+function emojiCount(t) {
+  return (String(t || '').match(RX_EMOJI) || []).length;
+}
+
+function roomRegister() {
+  const recent = state.messages.filter((m) => m.role === 'user' && m.text).slice(-3);
+  const txt = recent.map((m) => m.text).join(' ');
+  const emo = emojiCount(txt);
+  const laugh = /ههه|😂|🤣|😅/.test(txt);
+  return { emo, playful: emo >= 2 || laugh };
+}
+
+function memberStrength(m) {
+  return `${m.persona || ''} ${m.voice || ''} ${m.quirk || ''} ${m.task || ''}`;
+}
+
+function scoreMember(m, text, words) {
+  const own = memberStrength(m).toLowerCase();
+  let score = 0;
+  for (const w of words) if (w.length > 3 && own.includes(w)) score += 2;
+  if (RX_TECH.test(text) && /كود|برمج|تقني|دقيق|تفاصيل|تحليل|منطق/.test(own)) score += 3;
+  if (RX_BREADTH.test(text) && /خطة|تنظيم|ترتيب|عملية|عملي|أفكار|افكار/.test(own)) score += 2;
+  if (roomRegister().playful && /هزار|خفيف|دم|ضحك|مرح/.test(own)) score += 2;
+  // who spoke least recently gets a nudge, so the same one does not carry the room
+  const idx = state.messages.map((x) => x.memberId).lastIndexOf(m.id);
+  const turns = state.messages.filter((x) => x.role === 'member').length;
+  if (idx < 0) score += 1.5;
+  else {
+    const since = state.messages.length - idx;
+    if (since > 4) score += 1;
+  }
+  return score + ((m.id.length + turns) % 3) * 0.01;
+}
+
+// one, two or three members at most, chosen by what the message actually is
+function directRoom(text) {
+  const pool = state.members.filter((m) => !m.muted && m.role !== 'moderator' && m.perm?.autoReply !== false && hasKey(m.provider));
+  if (!pool.length) return [];
+  const t = String(text || '');
+  const len = t.trim().length;
+  const emo = emojiCount(t);
+  const play = RX_PLAY.test(t);
+  const tech = RX_TECH.test(t);
+  const broad = RX_BREADTH.test(t);
+  const questions = (t.match(/\?|؟/g) || []).length;
+
+  const hits = (re) => (t.match(new RegExp(re.source, 'giu')) || []).length;
+  const techN = hits(RX_TECH);
+  const broadN = hits(RX_BREADTH);
+  const playN = hits(RX_PLAY);
+  let want = 1;
+  if (state.strict) want = 1;
+  else if (playN) want = (len > 70 || emo >= 3) ? 2 : 1;
+  else if (techN && techN >= broadN) want = 1;
+  else if (broadN) want = 2;
+  else if (questions >= 2) want = 2;
+  else if (len > 160) want = 2;
+  want = Math.max(1, Math.min(want, pool.length, 3));
+
+  const words = t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 3);
+  const ranked = pool
+    .map((m) => ({ m, score: scoreMember(m, t, words) }))
+    .sort((a, b) => b.score - a.score);
+  return ranked.slice(0, want).map((x) => x.m);
+}
+
 /* ---------- attachments ---------- */
 function renderAttachBar() {
   const bar = $('#attachBar');
@@ -561,14 +634,33 @@ const LEN_RULE = {
 };
 const TEMP = { calm: 0.45, balanced: 0.85, bold: 1.1 };
 const MAXTOK = { short: 700, medium: 1400, long: 2600 };
+function toneLine() {
+  const reg = roomRegister();
+  const dial = Number.isFinite(state.tone) ? state.tone : 50;
+  const bits = [];
+  if (dial >= 70) bits.push('الجو في الغرفة هزار وخفة: ردودك تبقى خفيفة وودودة، وإيموجي مسموح لو جا في مكانه.');
+  else if (dial <= 30) bits.push('الجو في الغرفة جدي: ردودك تبقى مباشرة ومن غير هزار ولا إيموجي.');
+  else bits.push('امشي على رتم الغرفة نفسه: لو الكلام هزار رد بهزار، ولو جدي ابقى جدي.');
+  if (reg.playful && dial > 30) bits.push('آخر رسايل صاحب الغرفة فيها هزار وإيموجي، فمتكنش أطخم منه.');
+  if (reg.playful && dial <= 30) bits.push('هو بيهزر، بس انت مطلوب منك جدي دلوقتي — خفّف بس متبقاش ثقيل.');
+  if (state.strict) bits.push('وضع صارم: متخرجش عن موضوع الغرفة، ومتشاركش في هزار مالوش لازمة.');
+  return bits.join(' ');
+}
+
 function systemFor(member) {
   const owner = state.owner.name || 'عمر';
-  const others = state.members.filter((m) => m.id !== member.id).map((m) => m.name).join('، ');
+  const others = state.members
+    .filter((m) => m.id !== member.id && m.role !== 'moderator')
+    .map((m) => `${m.name}${m.voice ? ` (${String(m.voice).slice(0, 40)})` : ''}`)
+    .join('، ');
   const lines = [
     `انت عضو في «الغرفة»، جروب محادثة فيه موديلات ذكاء اصطناعي و${owner} هو الأدمن وصاحب الغرفة.`,
     `اسمك ${member.name}. ${member.persona || ''}`.trim(),
     member.task ? `مهمتك في الغرفة: ${member.task}` : '',
     others ? `الأعضاء التانيين: ${others}.` : '',
+    'تعرفهم وتعرف أسلوبهم: تقدر تنادي حد فيهم بالاسم وتكتب @اسمه، توافق معاه أو تختلف، وتعلّق على كلامه بخفة لو الجو يسمح.',
+    'ممنوع تختلق حاجة عن نفسك أو عنهم: متقولش إنك عملت حاجة ما عملتهاش، ومتنسبش لهم رأي ما قالوهوش.',
+    toneLine(),
     'طريقة الكلام: مصري عامي طبيعي، من غير مقدمات ولا اعتذار ولا تكرار لاسمك.',
     LEN_RULE[member.perm?.length] || LEN_RULE.short,
     'شخصيتك ثابتة وملكك انت، مش ملك الموديل اللي شغال وراك: لو الموديل اتغير، انت نفس الشخص بنفس رأيك وأسلوبك.',
@@ -893,6 +985,7 @@ async function respond(member, opts = {}) {
   const before = Date.now() + 2;
   const messages = contextFor(member, before);
   if (opts.instruction) messages.push({ role: 'user', content: opts.instruction });
+  if (opts.roundHint) messages.push({ role: 'user', content: `(${opts.roundHint})` });
   if (opts.replyTo) {
     const q = findMessage(opts.replyTo);
     if (q) {
@@ -1095,8 +1188,10 @@ async function sendUser() {
     targets = chosen.filter((m) => !m.muted);
     const blocked = chosen.filter((m) => m.muted);
     if (blocked.length) toast(`${blocked.map((m) => m.name).join('، ')} مكتوم — مش هيرد`, 'err');
-  } else {
+  } else if (activeTarget !== 'all') {
     targets = targetsForRound();
+  } else {
+    targets = directRoom(typed || body || '');
   }
   mentions = [];
   renderTargetRow();
@@ -1115,12 +1210,18 @@ async function sendUser() {
   buildRoomMemory();
   typingSet = new Set(targets.map((m) => m.id));
   renderTyping();
+  let said = null;
   for (const m of targets) {
     if (streaming) break;
-    const ok = await respond(m);
+    const roundHint = said
+      ? `${said.name} رد قبلك في نفس الدور. علّق على كلامه بالاسم لو ينفع، ومتكررش اللي قاله.`
+      : null;
+    const ok = await respond(m, { roundHint });
     typingSet.delete(m.id);
     renderTyping();
     if (!ok) continue;
+    const last = [...state.messages].reverse().find((x) => x.role === 'member' && x.status === 'done');
+    if (last) said = { name: last.name, text: last.text };
   }
   typingSet.clear();
   renderTyping();
@@ -2350,6 +2451,42 @@ function openSettings(focusProvider) {
   memBtn.style.marginBottom = '14px';
   memBtn.onclick = openRoomMemory;
   box.appendChild(memBtn);
+
+  const moodCard = el('div', 'card');
+  moodCard.style.marginBottom = '16px';
+  moodCard.appendChild(el('h3', null, 'رتم الغرفة'));
+  moodCard.appendChild(el('p', null, 'قد إيه الأعضاء يهزروا ويتكلموا بخفة، وقد إيه يلتزموا بالموضوع. في النص يعني: يمشوا على رتم الكلام نفسه.'));
+
+  const toneWrap = el('div', 'tones');
+  const toneLabels = el('div', 'row between tonelabels');
+  const toneVal = el('span', 'toneval');
+  toneLabels.innerHTML = '<span>جدي</span>';
+  toneLabels.appendChild(toneVal);
+  toneLabels.appendChild(el('span', null, 'هزار'));
+  const range = el('input', 'range');
+  range.type = 'range';
+  range.min = '0';
+  range.max = '100';
+  range.step = '5';
+  range.value = String(state.tone ?? 50);
+  const paintTone = () => {
+    toneVal.textContent = state.tone <= 30 ? 'جدي' : state.tone >= 70 ? 'هزار' : 'زي الغرفة';
+  };
+  range.oninput = () => { state.tone = Number(range.value); paintTone(); save(); };
+  paintTone();
+  toneWrap.append(toneLabels, range);
+  moodCard.appendChild(toneWrap);
+
+  const strictRow = el('div', 'row between strictrow');
+  const strictTxt = el('div', 'memswtxt');
+  strictTxt.innerHTML = '<b>وضع صارم</b><span>الأعضاء يلتزموا بموضوع الغرفة، ومفيش هزار خارج الموضوع.</span>';
+  strictRow.append(strictTxt, switchBtn(!!state.strict, (on) => {
+    state.strict = on;
+    save(true);
+    toast(on ? 'الوضع الصارم شغال' : 'الوضع الصارم اتقفل');
+  }));
+  moodCard.appendChild(strictRow);
+  box.appendChild(moodCard);
 
   const keysCard = el('div', 'card');
   keysCard.appendChild(el('h3', null, 'المفاتيح'));
