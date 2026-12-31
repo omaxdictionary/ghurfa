@@ -1212,7 +1212,8 @@ body.panel-side-left  .pgrip::after{ right:4px; }
   z-index:45; width:min(560px, calc(100% - 24px)); display:flex; flex-direction:column; gap:8px; pointer-events:none}
 .nbar{pointer-events:auto; display:flex; align-items:center; gap:9px; padding:10px 12px; border-radius:14px;
   background:var(--surface-2); border:1px solid var(--line-2); box-shadow:var(--shadow-md); font-size:12px; color:var(--text-2)}
-.nbar svg{width:16px;height:16px;flex:none;color:var(--text-3)}
+.nbar .nico{display:flex;flex:none;align-items:center}
+.nbar .nico svg{width:16px;height:16px;flex:none;color:var(--text-3)}
 .nbar .ntext{flex:1;min-width:0;line-height:1.6}
 .nbar .ntext b{color:var(--text);font-weight:600}
 .nbar .nx{background:transparent;border:0;color:var(--text-3);font-size:17px;line-height:1;padding:0 2px;cursor:pointer}

@@ -66,6 +66,7 @@ let mentions = [];
 let streaming = null; // {controller, messageId}
 let installPrompt = null;
 let typingSet = new Set();
+let roundResting = new Set();   // members left alone this round: model gone or resting
 let typingOpen = false;
 let pendingReply = null;
 let pendingFile = null;
@@ -1371,11 +1372,19 @@ async function attemptReply(member, model, ctx, key) {
   } catch (e) {
     // 402 / 429 are not a hiccup: the provider said this key is out. remember why, so the usage page can show it in red.
     const code = e && e.status;
-    if (!timedOut && (code === 402 || code === 429)) {
+    const kind = e && e.kind;
+    // 402, a daily 429 and a model the account cannot use are not hiccups: remember them
+    // with the moment they stop applying, so the room never asks again until then.
+    if (!timedOut && (code === 402 || code === 429 || code === 404 || kind === 'model')) {
+      const at = Date.now();
       setLimit(member.provider + ':' + model, {
         blocked: {
-          at: Date.now(),
+          at,
           status: code,
+          kind: kind || null,
+          until: code === 402 || code === 404 || kind === 'model'
+            ? 0                                   // stands until the key changes or he retries by hand
+            : (kind === 'quota' ? nextResetAtAfter(at) : at + 60000),
           source: (e && e.limitSource) || null,
           msg: (e && e.providerMsg) || friendlyError(e)
         }
@@ -1394,22 +1403,6 @@ async function attemptReply(member, model, ctx, key) {
   }
 }
 
-async function modelFallback(member, res, attempt) {
-  const notAvailable = res.status === 404 || /مش متاح على حسابك/.test(res.error || '');
-  const busy = res.status === 429 || /مزنوقة/.test(res.error || '');
-  if (!notAvailable && !busy) return null;
-  let list = [];
-  try { list = await liveModels(member.provider, true); } catch { return null; }
-  if (!list.length) return null;
-  const ok = list.filter((x) => x.chat !== false && !x.paid);
-  const pool = member.provider === 'openrouter' ? ok.filter((x) => x.free !== false) : ok;
-  const usable = pool.length ? pool : ok;
-  // only within the same family, and only to a model that really exists on this key
-  const fam = member.family || familyOf(member.model);
-  const sameFamily = usable.filter((x) => familyOf(x.id) === fam && x.id !== member.model);
-  const next = sameFamily[0];
-  return next ? next.id : null;
-}
 
 async function respond(member, opts = {}) {
   const key = (state.keys[member.provider] || '').trim();
@@ -1418,6 +1411,14 @@ async function respond(member, opts = {}) {
     return false;
   }
   await ensureModel(member);
+
+  // a member whose model is gone or resting is never asked: no request, no red line,
+  // no notice in the transcript — one line outside it when the round ends
+  const resting = member.gone ? { status: 404 } : blockActive(member.provider, member.model);
+  if (resting) {
+    roundResting.add(member.id);
+    return false;
+  }
 
   const before = Date.now() + 2;
   const messages = contextFor(member, before);
@@ -1530,7 +1531,9 @@ function pushNotice(title, text, undo) {
   const close = el('button', 'nx', '×');
   close.setAttribute('aria-label', 'اقفل');
   close.onclick = () => bar.remove();
-  bar.append(ICON.shield, body, close);
+  const ic = el('span', 'nico');
+  ic.innerHTML = ICON.shield;
+  bar.append(ic, body, close);
   if (undo) {
     const u = el('button', 'undo', 'تراجع');
     u.onclick = () => { undo(); bar.remove(); };
@@ -1671,6 +1674,13 @@ async function sendUser() {
   }
   typingSet.clear();
   renderTyping();
+  if (roundResting.size) {
+    const names = [...roundResting].map((id) => memberById(id)).filter(Boolean).map((m) => m.name);
+    const head = names.length === 1 ? `${names[0]} واقف` : `${names.length} أعضاء واقفين`;
+    const who = names.length === 1 ? '' : names.slice(0, 3).join('، ') + (names.length > 3 ? ` و${names.length - 3} كمان — ` : ' — ');
+    pushNotice(head, who + 'الموديل مش متاح على الحساب أو الحد خلص. التفاصيل وزرار «جرّب تاني» في الاستخدام.');
+    roundResting = new Set();
+  }
   activeTarget = 'all';
   renderTargetRow();
 }
@@ -1686,12 +1696,17 @@ async function askModeratorReview() {
 
 /* ---------- @ mention picker ---------- */
 let popEl = null;
+let mentionAnchor = null;   // where the @ stood in the composer
+let mentionPaint = null;    // repaint hook so the composer text filters the list
 function closeMentionPicker() {
   if (popEl) { popEl.remove(); popEl = null; }
+  mentionAnchor = null;
+  mentionPaint = null;
 }
 
-function openMentionPicker() {
+function openMentionPicker(anchor) {
   if (popEl) { closeMentionPicker(); return; }
+  mentionAnchor = Number.isFinite(anchor) ? anchor : (dom.input.selectionStart || 0);
   popEl = el('div', 'mention-pop');
   const search = el('input', 'mention-search');
   search.placeholder = 'دوّر على عضو أو موديل…';
@@ -1723,9 +1738,19 @@ function openMentionPicker() {
       pick.appendChild(txt);
       if (mentions.includes(m.id)) pick.appendChild(el('span', 'tick', '✓'));
       pick.onclick = () => {
-        mentions = mentions.includes(m.id) ? mentions.filter((x) => x !== m.id) : [...mentions, m.id];
+        const on = !mentions.includes(m.id);
+        mentions = on ? [...mentions, m.id] : mentions.filter((x) => x !== m.id);
         renderTargetRow();
-        paint(search.value);
+        // what he typed after the @ was a filter, not message text
+        const caret = dom.input.selectionStart ?? dom.input.value.length;
+        const anchor = mentionAnchor == null ? caret : mentionAnchor;
+        if (caret > anchor) {
+          dom.input.value = dom.input.value.slice(0, anchor) + dom.input.value.slice(caret);
+          dom.input.setSelectionRange(anchor, anchor);
+          autoGrow();
+          setSendState();
+        }
+        closeMentionPicker();
         dom.input.focus();
       };
       row.appendChild(pick);
@@ -1741,6 +1766,7 @@ function openMentionPicker() {
     }
   };
   paint();
+  mentionPaint = paint;
   search.oninput = () => paint(search.value);
 
   const done = el('button', 'btn sm block', 'خلاص');
@@ -1748,7 +1774,6 @@ function openMentionPicker() {
   done.onclick = () => { closeMentionPicker(); dom.input.focus(); };
   popEl.appendChild(done);
   $('#composer').appendChild(popEl);
-  setTimeout(() => search.focus({ preventScroll: true }), 40);
 }
 
 /* ---------- boot ---------- */
@@ -1785,14 +1810,50 @@ function wire() {
     autoGrow();
     setSendState();
     const v = dom.input.value;
-    if (/@$/.test(v) && !popEl) {
-      dom.input.value = v.slice(0, -1);
+    const caret = dom.input.selectionStart == null ? v.length : dom.input.selectionStart;
+    if (popEl) {
+      const anchor = mentionAnchor == null ? caret : mentionAnchor;
+      const typed = v.slice(anchor, caret);
+      // a space after the @, the @ (or its text) deleted, or the caret leaving the mention: done
+      if (v.length <= anchor || caret < anchor || /\s/.test(typed)) { closeMentionPicker(); return; }
+      if (mentionPaint) mentionPaint(typed);
+      return;
+    }
+    // @ at the start of a word opens the member list; mid-word it stays a plain character
+    if (/(^|\s)@$/.test(v)) {
+      const at = v.length - 1;
+      dom.input.value = v.slice(0, at) + v.slice(at + 1);
+      dom.input.setSelectionRange(at, at);
       autoGrow();
-      openMentionPicker();
+      setSendState();
+      openMentionPicker(at);
     }
   });
+  // the caret leaving the mention closes the list, and so does a tap outside it
+  document.addEventListener('selectionchange', () => {
+    if (!popEl || document.activeElement !== dom.input) return;
+    const caret = dom.input.selectionStart == null ? 0 : dom.input.selectionStart;
+    if (mentionAnchor != null && caret < mentionAnchor) closeMentionPicker();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!popEl) return;
+    const t = e.target;
+    if (popEl.contains(t) || t === dom.input) return;
+    closeMentionPicker();
+  }, true);
   dom.input.addEventListener('keydown', (e) => {
     const coarse = matchMedia('(pointer: coarse)').matches;
+    // the @ is already out of the text, so deleting it fires no input event: catch it here
+    if (popEl && (e.key === 'Backspace' || e.key === 'Delete')) {
+      const caret = dom.input.selectionStart == null ? 0 : dom.input.selectionStart;
+      const anchor = mentionAnchor == null ? caret : mentionAnchor;
+      if (caret <= anchor) closeMentionPicker();
+    }
+    if (popEl && e.key === 'ArrowLeft') {
+      const caret = dom.input.selectionStart == null ? 0 : dom.input.selectionStart;
+      const anchor = mentionAnchor == null ? caret : mentionAnchor;
+      if (caret - 1 < anchor) closeMentionPicker();
+    }
     if (e.key === 'Enter' && !e.shiftKey && !coarse) { e.preventDefault(); sendUser(); }
   });
   dom.messages.addEventListener('scroll', () => {
@@ -2494,12 +2555,16 @@ function openAddMember() {
       if (note) modelBox.appendChild(el('div', 'hintline', esc(note)));
       const list = el('div', 'model-list');
       for (const it of items) {
-        const off = it.chat === false || it.paid;
+        const blk = blockActive(draft.provider, it.id);
+        const off = it.chat === false || it.paid || !!blk;
         const b = el('button', 'model-item' + (draft.model === it.id ? ' sel' : '') + (it.free ? ' free' : '') + (off ? ' off' : ''));
         b.append(el('span', null, esc(it.label || it.id)), el('span', 'mid', esc(it.id)));
         if (off) {
           b.disabled = true;
-          b.appendChild(el('span', 'mwhy', esc(it.why || 'مش متاح للشات')));
+          const why = blk
+            ? (blk.status === 404 ? 'مش متاح على حسابك' : blk.status === 402 ? 'المفتاح مش فيه رصيد' : 'خلص الحد — يرجع بعد الريست')
+            : (it.why || 'مش متاح للشات');
+          b.appendChild(el('span', 'mwhy', esc(why)));
           list.appendChild(b);
           continue;
         }
@@ -2972,6 +3037,39 @@ function blockedOf(pid, modelId) {
   return snap && snap.blocked ? snap.blocked : null;
 }
 
+// the next moment a provider's day rolls over (Google resets at midnight Pacific)
+function nextResetAtAfter(ts) {
+  const from = Number(ts) || Date.now();
+  const day = pacificDay(new Date(from));
+  let lo = from;
+  let hi = from + 26 * 3600000;
+  while (hi - lo > 60000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (pacificDay(new Date(mid)) === day) lo = mid; else hi = mid;
+  }
+  return hi;
+}
+
+// a block is only a block while it still applies: a burst clears in a minute,
+// a daily limit clears when the provider's day turns, no credit until the key changes
+function blockActive(pid, modelId) {
+  const b = blockedOf(pid, modelId);
+  if (!b) return null;
+  if (b.until == null) return b;
+  if (!b.until) return b;
+  return Date.now() < b.until ? b : null;
+}
+
+// a fresh key is a fresh chance for every model on it
+function clearBlocks(pid) {
+  const limits = state.limits || {};
+  let hit = false;
+  for (const k of Object.keys(limits)) {
+    if (k.indexOf(pid + ':') === 0) { delete limits[k]; hit = true; }
+  }
+  if (hit) save(true);
+}
+
 function blockedBox(pid, modelId) {
   const b = blockedOf(pid, modelId);
   if (!b) return null;
@@ -3138,9 +3236,19 @@ function openUsage() {
         + `<span dir="ltr">${esc(m.model)}${b.msg ? ' · ' + esc(b.msg) : ''}</span>`
         + (b.source ? `<em dir="ltr">limit_source: ${esc(b.source)}</em>` : '')
         + `<em>${clockOf(b.at)} · ${b.status}</em>`;
+      const again = el('button', 'btn sm', 'جرّب تاني');
+      again.onclick = () => {
+        setLimit(m.provider + ':' + m.model, { blocked: null });
+        save(true);
+        again.textContent = 'شغال تاني';
+        again.disabled = true;
+        toast('هنجرب تاني في أول رسالة');
+        renderAll();
+      };
+      row.appendChild(again);
       warn.appendChild(row);
     }
-    warn.appendChild(el('div', 'uqnote', 'الحالة دي جاية من رد المزود نفسه (402 أو 429)، وبتتشال أول ما الموديل يرد تاني.'));
+    warn.appendChild(el('div', 'uqnote', 'الحالة دي جاية من رد المزود نفسه (402 أو 404 أو 429). الأعضاء الواقفين مش بيتبعتلهم طلب خالص لحد ما الحالة تتشال.'));
     box.appendChild(warn);
   }
 
@@ -3377,6 +3485,7 @@ function openSettings(focusProvider) {
       state.keys[pid] = inp.value.trim();
       state.verified[pid] = false;
       state.models[pid] = [];
+      clearBlocks(pid);
       save(true);
       toast(state.keys[pid] ? `مفتاح ${p.short} اتحفظ` : 'اتشال');
       if (state.keys[pid]) syncMembers([pid]).catch(() => {});
@@ -3400,6 +3509,7 @@ function openSettings(focusProvider) {
         result.style.color = 'var(--accent-2)';
         state.keys[pid] = k;
         state.verified[pid] = true;
+        clearBlocks(pid);
         save(true);
         syncMembers([pid]).then(() => {
           const list = state.models[pid] || [];
