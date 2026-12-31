@@ -75,13 +75,113 @@ function isImageModel(member) {
   return !!member && /image|imagen|nano-banana|dall-?e|flux|stable-diffusion|sdxl/i.test(String(member.model || ''));
 }
 
-function imagePlaceholder() {
-  const box = el('div', 'imgph');
-  const flow = el('span', 'imgflow');
-  const grid = el('span', 'imggrid');
-  for (let i = 0; i < 3; i += 1) grid.appendChild(el('i'));
-  box.append(flow, grid);
-  return box;
+const imgSteps = new Map();
+
+function imageFrame(member) {
+  const wrap = el('div', 'imgwrap');
+  const colour = member ? member.color : 'var(--accent)';
+  const state = el('div', 'imgstate');
+  const dot = el('span', 'imgstatedot');
+  dot.style.setProperty('--c', colour);
+  const label = el('span', 'imgstatetext', 'جار إنشاء الصورة…');
+  state.append(dot, label);
+  const frame = el('div', 'imgframe');
+  frame.dataset.step = '0';
+  const tint = el('div', 'imgtint');
+  tint.style.setProperty('--c', colour);
+  const img = el('img', 'imgreal');
+  img.alt = 'صورة';
+  const dots = el('div', 'imghalftone');
+  const sheen = el('div', 'imgsheen');
+  const wave = el('div', 'imgwave');
+  frame.append(tint, img, dots, wave, sheen);
+  wrap.append(state, frame);
+  return wrap;
+}
+
+function stopImgSteps(id) {
+  const t = imgSteps.get(id);
+  if (t) clearTimeout(t);
+  imgSteps.delete(id);
+}
+
+// the tint sharpens in steps so the wait is never a frozen box
+function startImgSteps(id, frame, label) {
+  stopImgSteps(id);
+  if (!frame) return;
+  const gaps = [2600, 3000, 3600];
+  let step = 0;
+  const advance = () => {
+    step += 1;
+    frame.dataset.step = String(Math.min(3, step));
+    if (label) {
+      if (step === 2) label.textContent = 'لسه بيشتغل على التفاصيل…';
+      if (step === 3) label.textContent = 'الصورة بتاخد وقت…';
+    }
+    if (step < 3) imgSteps.set(id, setTimeout(advance, gaps[step] || 3600));
+    else imgSteps.delete(id);
+  };
+  imgSteps.set(id, setTimeout(advance, gaps[0]));
+}
+
+function fitFrame(frame, img) {
+  const w = frame.clientWidth || 240;
+  const ar = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+  const h = Math.round(w / ar);
+  const from = frame.clientHeight || h;
+  frame.style.height = `${from}px`;
+  requestAnimationFrame(() => { frame.style.height = `${h}px`; });
+  setTimeout(() => { frame.style.height = ''; frame.style.aspectRatio = String(ar); }, 480);
+}
+
+// the picture arrives inside the same frame, blurred, then resolves
+function revealImage(msg) {
+  return new Promise((res) => {
+    const wrap = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .imgwrap`);
+    const frame = wrap && wrap.querySelector('.imgframe');
+    if (!frame) { res(); return; }
+    const img = wrap.querySelector('.imgreal');
+    const state = wrap.querySelector('.imgstate');
+    const label = wrap.querySelector('.imgstatetext');
+    stopImgSteps(msg.id);
+    frame.dataset.step = '3';
+    let settled = false;
+    const finish = () => { if (settled) return; settled = true; res(); };
+    img.onload = () => {
+      if (img.naturalWidth) { msg.imageW = img.naturalWidth; msg.imageH = img.naturalHeight; }
+      frame.classList.add('has-real');
+      if (label) label.textContent = 'بتوضح دلوقتي…';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        frame.classList.add('settled');
+        fitFrame(frame, img);
+        setTimeout(() => {
+          if (state) { state.classList.add('out'); setTimeout(() => state.remove(), 380); }
+        }, 880);
+        setTimeout(finish, 1300);
+      }));
+    };
+    img.onerror = finish;
+    img.src = msg.image;
+    setTimeout(finish, 4500);
+  });
+}
+
+function imageFrameDone(m, member) {
+  const wrap = imageFrame(member);
+  const frame = wrap.querySelector('.imgframe');
+  const img = wrap.querySelector('.imgreal');
+  const state = wrap.querySelector('.imgstate');
+  if (state) state.remove();
+  frame.dataset.step = '3';
+  if (m.imageW && m.imageH) frame.style.aspectRatio = String(m.imageW / m.imageH);
+  frame.classList.add('has-real', 'settled');
+  img.src = m.image;
+  if (!(m.imageW && m.imageH)) {
+    img.onload = () => {
+      if (img.naturalWidth) { frame.style.aspectRatio = String(img.naturalWidth / img.naturalHeight); m.imageW = img.naturalWidth; m.imageH = img.naturalHeight; }
+    };
+  }
+  return wrap;
 }
 
 /* ---------- room director: who answers, and in what register ---------- */
@@ -432,7 +532,7 @@ function msgNode(m) {
     body.appendChild(chip);
   }
 
-  if (m.status === 'streaming') {
+  if (m.status === 'streaming' && !isImageModel(member)) {
     const live = el('div', 'live');
     const dot = el('span', 'livedot');
     const label = el('span', 'livelabel', esc(m.text ? 'بيكتب…' : 'بيفكر…'));
@@ -458,7 +558,9 @@ function msgNode(m) {
   }
 
   if (m.status === 'streaming' && !m.image && isImageModel(member)) {
-    body.appendChild(imagePlaceholder());
+    const iw = imageFrame(member);
+    body.appendChild(iw);
+    startImgSteps(m.id, iw.querySelector('.imgframe'), iw.querySelector('.imgstatetext'));
   }
 
   const text = el('div', 'text');
@@ -475,13 +577,7 @@ function msgNode(m) {
     const cut = String(m.text || '').slice(0, 500);
     text.innerHTML = markdownish(cut) + (String(m.text || '').length > 500 ? '<div class="uqnote">… باقي الملف واصل للعضو كامل.</div>' : '');
   } else if (m.image) {
-    const wrap = el('div', 'msgimg fade');
-    const img = el('img');
-    img.alt = 'صورة';
-    img.src = m.image;
-    img.onload = () => wrap.classList.add('in');
-    wrap.appendChild(img);
-    text.appendChild(wrap);
+    text.appendChild(imageFrameDone(m, member));
     if (m.text) text.appendChild(el('div', 'imgcap', esc(m.text)));
   } else {
     text.innerHTML = markdownish(m.text || '');
@@ -537,7 +633,10 @@ function noticeNode(n) {
 
 let lastDayKey = '';
 function renderMessages() {
-  streamDom.clear();
+  for (const st of pacers.values()) if (st.resolve) st.resolve();
+  pacers.clear();
+  for (const t of imgSteps.values()) if (t) clearTimeout(t);
+  imgSteps.clear();
   const atBottom = isAtBottom();
   dom.messages.innerHTML = '';
   lastDayKey = '';
@@ -919,7 +1018,104 @@ function failNode(m) {
 }
 
 /* ---------- streaming ---------- */
-const streamDom = new Map();
+const pacers = new Map();
+const READ_CPS = 42;           // characters per second, roughly a reading pace
+const TICK_MS = 40;
+
+function lastSpaceBefore(text, idx) {
+  for (let i = Math.min(idx, text.length - 1); i > 0; i -= 1) if (/\s/.test(text[i])) return i;
+  return 0;
+}
+
+function appendWords(node, st, chunk) {
+  if (!chunk) return 0;
+  const parts = chunk.split(/(\s+)/);
+  let added = 0;
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^\s+$/.test(part)) {
+      node.insertBefore(document.createTextNode(part), st.tail);
+    } else if (!/[\u0600-\u06FF]/.test(part)) {
+      // numbers and latin runs go in as plain text: inside a word box they flip in RTL
+      node.insertBefore(document.createTextNode(part), st.tail);
+    } else {
+      const w = document.createElement('span');
+      w.className = 'wd';
+      w.style.animationDelay = `${Math.min(added, 5) * 20}ms`;
+      w.textContent = part;
+      node.insertBefore(w, st.tail);
+      added += 1;
+    }
+  }
+  return added;
+}
+
+function handOverLiveRow(msg) {
+  const wrap = dom.messages.querySelector(`.msg[data-id="${msg.id}"]`);
+  if (!wrap) return;
+  const live = wrap.querySelector('.live');
+  if (live && !live.classList.contains('gone')) {
+    live.classList.add('gone');
+    setTimeout(() => live.remove(), 240);
+  }
+}
+
+function tick(msg) {
+  const st = pacers.get(msg.id);
+  if (!st) return;
+  const node = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .text`);
+  const now = performance.now();
+  const dt = Math.min(240, now - st.last);
+  st.last = now;
+  st.acc += (READ_CPS * dt) / 1000;
+
+  const full = st.full || '';
+  if (node && !st.tail.isConnected) {
+    node.innerHTML = '';
+    if (st.shown) node.appendChild(document.createTextNode(full.slice(0, st.shown)));
+    st.tail = document.createTextNode('');
+    node.appendChild(st.tail);
+  }
+  let finished = false;
+  // reveal whole words only: the stream may still be extending the last word it sent
+  let limit = full.length;
+  if (!st.done) {
+    let i = full.length;
+    while (i > 0 && !/\s/.test(full[i - 1])) i -= 1;
+    limit = i;
+  }
+  if (node && limit > st.shown) {
+    const target = Math.min(limit, st.shown + Math.max(1, Math.floor(st.acc)));
+    let cut = target >= limit ? limit : lastSpaceBefore(full, target) + 1;
+    if (cut > limit) cut = limit;
+    if (cut <= st.shown) cut = st.shown;
+    const chunk = full.slice(st.shown, cut);
+    st.acc = Math.max(0, st.acc - (cut - st.shown));
+    st.shown = cut;
+    if (chunk && appendWords(node, st, chunk)) handOverLiveRow(msg);
+    if (st.tail.textContent !== '') st.tail.textContent = '';
+    if (isAtBottom()) {
+      if (st.raf) cancelAnimationFrame(st.raf);
+      st.raf = requestAnimationFrame(() => scrollToBottom(false));
+    }
+  }
+
+  const drained = st.shown >= full.length;
+  if (drained && st.done) {
+    finished = true;
+    pacers.delete(msg.id);
+    if (st.resolve) st.resolve();
+    return;
+  }
+  if (!node) { st.timer = setTimeout(() => tick(msg), 80); return; }
+  const rawLast = full[Math.max(0, st.shown - 1)] || '';
+  let li = st.shown - 1;
+  while (li > 0 && /\s/.test(full[li])) li -= 1;
+  const lastChar = full[Math.max(0, li)] || '';
+  const pause = drained ? 0 : /[.،؟!:؛]/.test(lastChar) ? 180 : rawLast === '\n' ? 260 : 0;
+  st.timer = setTimeout(() => tick(msg), drained && !st.done ? 60 : TICK_MS + pause);
+  if (finished) clearTimeout(st.timer);
+}
 
 function patchStreaming(msg) {
   const node = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .text`);
@@ -932,52 +1128,40 @@ function patchStreaming(msg) {
   }
   const wrap = dom.messages.querySelector(`.msg[data-id="${msg.id}"]`);
   if (wrap) {
-    const label = wrap.querySelector('.livelabel');
-    if (label && msg.text) label.textContent = 'بيكتب…';
     const meta = wrap.querySelector('.livemeta');
     if (meta && msg.text) meta.textContent = `${msg.text.length} حرف`;
     const open = wrap.querySelector('.livesteps');
     if (open && !open.hidden) {
       open.innerHTML = '';
-      for (const st of (msg.steps || [])) {
+      for (const st2 of (msg.steps || [])) {
         const row = el('div', 'livestep');
-        row.innerHTML = `<span class="lst">${formatTime(st.t)}</span><span>${esc(st.label)}</span>`;
+        row.innerHTML = `<span class="lst">${formatTime(st2.t)}</span><span>${esc(st2.label)}</span>`;
         open.appendChild(row);
       }
     }
   }
-
-  // words fade in as they arrive; nothing already on screen is re-rendered
-  let st = streamDom.get(msg.id);
-  if (!st || st.node !== node) {
+  let st = pacers.get(msg.id);
+  if (!st) {
     node.innerHTML = '';
-    st = { node, words: 0, tail: document.createTextNode('') };
+    st = { full: '', shown: 0, acc: 0, last: performance.now(), timer: null, done: false, resolve: null, tail: document.createTextNode('') };
     node.appendChild(st.tail);
-    streamDom.set(msg.id, st);
+    pacers.set(msg.id, st);
   }
-  const parts = String(msg.text || '').split(/(\s+)/);
-  let tail = '';
-  if (parts.length && parts[parts.length - 1] && !/\s/.test(parts[parts.length - 1])) tail = parts.pop();
-  const added = parts.length - st.words;
-  for (let i = st.words; i < parts.length; i += 1) {
-    const chunk = parts[i];
-    if (!chunk) continue;
-    if (/^\s+$/.test(chunk)) {
-      node.insertBefore(document.createTextNode(chunk), st.tail);
-    } else {
-      const w = document.createElement('span');
-      w.className = 'wd';
-      w.style.animationDelay = `${Math.min(i - st.words, 9) * 16}ms`;
-      w.textContent = chunk;
-      node.insertBefore(w, st.tail);
-    }
-  }
-  st.words = parts.length;
-  if (st.tail.textContent !== tail) st.tail.textContent = tail;
-  if (added > 0 && isAtBottom()) {
-    if (st.raf) cancelAnimationFrame(st.raf);
-    st.raf = requestAnimationFrame(() => { scrollToBottom(false); });
-  }
+  st.full = String(msg.text || '');
+  if (!st.timer) st.timer = setTimeout(() => tick(msg), TICK_MS);
+}
+
+// let the queue finish before the bubble is marked done, so nothing dumps at the end
+function drainStream(msg) {
+  return new Promise((res) => {
+    const st = pacers.get(msg.id);
+    if (!st) { res(); return; }
+    st.done = true;
+    if (st.shown >= (st.full || '').length) { pacers.delete(msg.id); res(); return; }
+    st.resolve = res;
+    if (!st.timer) st.timer = setTimeout(() => tick(msg), TICK_MS);
+    setTimeout(() => { if (pacers.has(msg.id)) { pacers.delete(msg.id); res(); } }, 30000);
+  });
 }
 
 async function liveModels(provider, force = false) {
@@ -1009,7 +1193,7 @@ async function ensureModel(member) {
 async function attemptReply(member, model, ctx, key) {
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
-    text: '', status: 'streaming', replyTo: ctx.replyTo || null,
+    text: '', status: 'streaming', replyTo: ctx.replyTo || null, model,
     steps: [{ t: Date.now(), label: `بعت الطلب لـ ${PROVIDERS[member.provider]?.short || member.provider}` }],
     image: null
   });
@@ -1044,10 +1228,15 @@ async function attemptReply(member, model, ctx, key) {
       patchStreaming(msg);
     }
     if (!text.trim() && !msg.image) throw new Error('الموديل مردّش بأي كلام.');
+    if (msg.image) await revealImage(msg);
+    else {
+      const fw = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .imgwrap`);
+      if (fw) { stopImgSteps(msg.id); fw.classList.add('gone'); }
+    }
     msg.steps.push({ t: Date.now(), label: `خلص (${text.trim().length} حرف)` });
+    await drainStream(msg);
     msg.status = 'done';
     msg.model = model;
-    streamDom.delete(msg.id);
     recordUse(member.provider, model);
     if (meta.rate) setLimit(member.provider + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
