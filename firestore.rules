@@ -1,0 +1,18 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // the room is read by the app; only the function writes the leader's messages
+    match /rooms/{room}/messages/{msg} {
+      allow read: if true;
+      allow create: if request.auth != null && request.resource.data.author != 'instinct';
+      allow update, delete: if false;
+    }
+    match /rooms/{room}/members/{member} {
+      allow read: if true;
+      allow write: if false;   // the function owns member state
+    }
+    match /rooms/{room}/private/{doc} {
+      allow read, write: if false;   // keys never live here; the function reads them from secrets
+    }
+  }
+}

@@ -2133,6 +2133,27 @@ async function boot() {
   if (state.members.length === 0 || PROVIDER_ORDER.some((pid) => hasKey(pid))) {
     syncMembers().catch(() => {});
   }
+  // the leader answers from the server the instant a message lands: only when a room id
+  // is configured, so the app is exactly as it is until that backend is deployed
+  if (state.roomId) {
+    import('./leader-live.js')
+      .then((m) => m.startLeaderLive({
+        room: state.roomId,
+        onMessage: (msg) => {
+          if (state.messages.some((x) => x.id === msg.id)) return;
+          addMessage(msg);
+          renderAll();
+          scrollToBottom();
+        },
+        onState: (st) => {
+          state.leaderState = st;
+          save();
+          renderAll();
+        }
+      }))
+      .catch(() => { /* no backend yet: the room behaves as before */ });
+  }
+
   // the extension's accounts join the room, and follow it while it is open
   if (claudeExt()) {
     syncClaudeAccounts().catch(() => {});
