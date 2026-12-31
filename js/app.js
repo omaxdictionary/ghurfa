@@ -1352,11 +1352,12 @@ async function ensureModel(member) {
   } catch { /* offline: keep what we have and let the request speak */ }
 }
 
-async function attemptReply(member, model, ctx, key) {
+async function attemptReply(member, model, ctx, key, provider) {
+  const pid = provider || member.provider;
   const msg = addMessage({
     role: 'member', memberId: member.id, name: member.name,
     text: '', status: 'streaming', replyTo: ctx.replyTo || null, model,
-    steps: [{ t: Date.now(), label: `بعت الطلب لـ ${PROVIDERS[member.provider]?.short || member.provider}` }],
+    steps: [{ t: Date.now(), label: `بعت الطلب لـ ${PROVIDERS[pid]?.short || pid}` }],
     image: null
   });
   renderMessages();
@@ -1371,7 +1372,7 @@ async function attemptReply(member, model, ctx, key) {
   bump(25000);
   try {
     for await (const chunk of streamReply({
-      provider: member.provider, key, model,
+      provider: pid, key, model,
       system: systemFor(member), messages: ctx.messages, signal: controller.signal,
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
       maxTokens: MAXTOK[member.perm?.length] ?? 2048,
@@ -1403,10 +1404,10 @@ async function attemptReply(member, model, ctx, key) {
     await drainStream(msg);
     msg.status = 'done';
     msg.model = model;
-    recordUse(member.provider, model);
-    bumpLocal(member.provider, model, (meta.usage && meta.usage.total) || 0);
-    setLimit(member.provider + ':' + model, { blocked: null });
-    if (meta.rate) setLimit(member.provider + ':' + model, { rate: meta.rate });
+    recordUse(pid, model);
+    bumpLocal(pid, model, (meta.usage && meta.usage.total) || 0);
+    setLimit(pid + ':' + model, { blocked: null });
+    if (meta.rate) setLimit(pid + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
     save();
     patchStreaming(msg);
@@ -1424,7 +1425,7 @@ async function attemptReply(member, model, ctx, key) {
     // with the moment they stop applying, so the room never asks again until then.
     if (!timedOut && (code === 402 || code === 429 || code === 404 || kind === 'model')) {
       const at = Date.now();
-      setLimit(member.provider + ':' + model, {
+      setLimit(pid + ':' + model, {
         blocked: {
           at,
           status: code,
@@ -1505,7 +1506,7 @@ async function respond(member, opts = {}) {
   let last = null;
   for (const b of backers) {
     for (const key of keysFor(b.provider)) {
-      const res = await attemptReply(member, b.model, { messages, replyTo: opts.replyTo, image }, key);
+      const res = await attemptReply(member, b.model, { messages, replyTo: opts.replyTo, image }, key, b.provider);
       if (res.ok) {
         // whichever backer answered goes on the record, so usage and state stay true
         if (member.provider !== b.provider || member.model !== b.model) {
