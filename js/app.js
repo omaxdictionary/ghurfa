@@ -58,7 +58,63 @@ let activeTarget = 'all';
 let mentions = [];
 let streaming = null; // {controller, messageId}
 let installPrompt = null;
+let typingSet = new Set();
+let typingOpen = false;
+let pendingReply = null;
 let openSheetClose = null;
+
+
+/* ---------- typing + reply bar ---------- */
+function renderTyping() {
+  const box = $('#typing');
+  const ids = [...typingSet].filter((id) => memberById(id));
+  box.innerHTML = '';
+  if (!ids.length) { box.classList.remove('on', 'multi'); typingOpen = false; return; }
+  const names = ids.map((id) => memberById(id).name);
+  const stack = el('span', 'tstack');
+  ids.slice(0, 4).forEach((id) => {
+    const a = avatar(memberById(id), 18);
+    a.classList.add('tav');
+    stack.appendChild(a);
+  });
+  const many = ids.length > 1;
+  const label = many && !typingOpen
+    ? `${ids.length} بيكتبوا…`
+    : `${names.join('، ')} ${many ? 'بيكتبوا' : 'بيكتب'}…`;
+  box.append(stack, el('span', 'tlabel', esc(label)));
+  const dots = el('span', 'tdots');
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  box.appendChild(dots);
+  box.classList.add('on');
+  box.classList.toggle('multi', many);
+  box.onclick = () => { if (!many) return; typingOpen = !typingOpen; renderTyping(); };
+}
+
+function renderReplyBar() {
+  const bar = $('#replyBar');
+  const q = pendingReply ? findMessage(pendingReply) : null;
+  bar.innerHTML = '';
+  if (!q) { bar.hidden = true; return; }
+  const qm = q.memberId ? memberById(q.memberId) : null;
+  const who = q.role === 'user' ? (state.owner.name || 'أنت') : (qm ? qm.name : 'عضو');
+  bar.hidden = false;
+  bar.style.setProperty('--qc', qm ? qm.color : 'var(--accent)');
+  const txt = el('div', 'rbtxt');
+  txt.innerHTML = `<b>رد على ${esc(who)}</b><span>${esc(String(q.text || '').slice(0, 110))}</span>`;
+  const x = el('button', 'icon-btn ghost rbclose');
+  x.innerHTML = ICON.close;
+  x.setAttribute('aria-label', 'إلغاء الرد');
+  x.onclick = () => { pendingReply = null; renderReplyBar(); };
+  bar.append(txt, x);
+}
+
+function jumpToMessage(id) {
+  const node = dom.messages.querySelector(`.msg[data-id="${id}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  node.classList.add('hl');
+  setTimeout(() => node.classList.remove('hl'), 1500);
+}
 
 /* ---------- small ui helpers ---------- */
 const ID_COLOURS = ['#7C8CF8', '#6FB3A8', '#C98BD9', '#E0A458', '#7FB069', '#D97B8A', '#9B8BF4', '#5FA8D3'];
@@ -188,7 +244,9 @@ function msgNode(m) {
       const qm = q.memberId ? memberById(q.memberId) : null;
       const who = q.role === 'user' ? (state.owner.name || 'أنت') : (qm ? qm.name : 'عضو');
       const quote = el('div', 'quote');
+      quote.style.setProperty('--qc', qm ? qm.color : 'var(--accent)');
       quote.innerHTML = `<b>${esc(who)}</b> · ${esc(String(q.text || '').slice(0, 120))}`;
+      quote.onclick = () => jumpToMessage(q.id);
       body.appendChild(quote);
     }
   }
@@ -219,6 +277,21 @@ function msgNode(m) {
   }
 
   wrap.appendChild(body);
+
+  let press = null;
+  const startPress = (e) => {
+    if (e.target.closest('button, a, .quote')) return;
+    clearTimeout(press);
+    press = setTimeout(() => { press = null; openMessageActions(m.id); }, 450);
+  };
+  const cancelPress = () => { clearTimeout(press); press = null; };
+  wrap.addEventListener('touchstart', startPress, { passive: true });
+  wrap.addEventListener('touchend', cancelPress);
+  wrap.addEventListener('touchmove', cancelPress, { passive: true });
+  wrap.addEventListener('mousedown', startPress);
+  wrap.addEventListener('mouseup', cancelPress);
+  wrap.addEventListener('mouseleave', cancelPress);
+  wrap.addEventListener('contextmenu', (e) => { e.preventDefault(); openMessageActions(m.id); });
   return wrap;
 }
 
@@ -541,7 +614,9 @@ function failNode(m) {
         f.accepted = true;
         save(true);
         renderAll();
-        respond(c, {});
+        typingSet = new Set([c.id]);
+        renderTyping();
+        respond(c, {}).then(() => { typingSet.clear(); renderTyping(); });
       };
       act.appendChild(b);
     }
@@ -672,6 +747,17 @@ async function respond(member, opts = {}) {
     if (q) {
       const who = q.role === 'user' ? (state.owner.name || 'الأدمن') : (memberById(q.memberId)?.name || 'عضو');
       messages.push({ role: 'user', content: `رد على رسالة ${who} دي تحديدًا: "${q.text}"` });
+    }
+  }
+
+  if (!opts.replyTo) {
+    const lastUser = [...state.messages].reverse().find((x) => x.role === 'user' && x.replyTo);
+    if (lastUser) {
+      const q = findMessage(lastUser.replyTo);
+      if (q) {
+        const who = q.role === 'user' ? (state.owner.name || 'الأدمن') : (memberById(q.memberId)?.name || 'عضو');
+        messages.push({ role: 'user', content: `(هو بيرد على رسالة ${who} دي: "${String(q.text || '').slice(0, 400)}")` });
+      }
     }
   }
 
@@ -811,7 +897,10 @@ async function sendUser() {
   if (streaming) return;
   const text = dom.input.value.trim();
   if (!text) return;
-  const msg = addMessage({ role: 'user', text });
+  const quoted = pendingReply;
+  const msg = addMessage({ role: 'user', text, replyTo: quoted || null });
+  pendingReply = null;
+  renderReplyBar();
   dom.input.value = '';
   autoGrow();
   setSendState();
@@ -844,11 +933,17 @@ async function sendUser() {
   }
 
   buildRoomMemory();
+  typingSet = new Set(targets.map((m) => m.id));
+  renderTyping();
   for (const m of targets) {
     if (streaming) break;
     const ok = await respond(m);
+    typingSet.delete(m.id);
+    renderTyping();
     if (!ok) continue;
   }
+  typingSet.clear();
+  renderTyping();
   activeTarget = 'all';
   renderTargetRow();
 }
@@ -974,7 +1069,7 @@ function wire() {
   dom.jump.onclick = () => scrollToBottom();
   dom.jump.textContent = 'آخر الرسايل ↓';
   $('#sheetClose').onclick = closeSheet;
-  dom.scrim.onclick = closeSheet;
+  dom.scrim.onclick = () => { if (Date.now() - sheetOpenedAt < 400) return; closeSheet(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSheet(); closeMentionPicker(); } });
 }
 
@@ -986,6 +1081,8 @@ window.addEventListener('beforeinstallprompt', (e) => {
 async function boot() {
   wire();
   renderAll();
+  renderTyping();
+  renderReplyBar();
   autoGrow();
 
   const params = new URLSearchParams(location.search);
@@ -1004,7 +1101,9 @@ async function boot() {
 boot();
 
 /* ---------- sheets ---------- */
+let sheetOpenedAt = 0;
 function openSheet(title, node) {
+  sheetOpenedAt = Date.now();
   dom.sheetTitle.textContent = title;
   dom.sheetBody.innerHTML = '';
   dom.sheetBody.appendChild(node);
@@ -1523,6 +1622,12 @@ function openMessageActions(mid) {
   if (!m) return;
   const box = el('div');
   const rows = [];
+  rows.push([ICON.reply, 'رد', () => {
+    pendingReply = mid;
+    renderReplyBar();
+    closeSheet();
+    setTimeout(() => dom.input.focus(), 220);
+  }]);
   if (m.role !== 'user') rows.push([ICON.reply, 'خلّي حد يرد على الرسالة دي', () => { closeSheet(); setTimeout(() => openReplyPicker(mid), 200); }]);
   if (codeFrom(m)) rows.push([ICON.eye, 'اعرض النتيجة في معاينة', () => { closeSheet(); setTimeout(() => openPreview(codeFrom(m), 'معاينة الكود'), 220); }]);
   rows.push([ICON.copy, 'انسخ النص', async () => {
