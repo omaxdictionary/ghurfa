@@ -3180,6 +3180,60 @@ function openUsage() {
   openPanel('الاستخدام', box, { controls: false });
 }
 
+
+/* ---------- permissions: the room's real state, read from the platform ---------- */
+async function permState(name) {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return 'unknown';
+    const st = await navigator.permissions.query({ name });
+    return st.state; // granted | denied | prompt
+  } catch (e) { return 'unknown'; }
+}
+
+function permLabel(state) {
+  if (state === 'granted') return 'مسموح';
+  if (state === 'denied') return 'مرفوض';
+  if (state === 'prompt') return 'لسه مسألناش';
+  return 'مش معروف هنا';
+}
+
+async function askNotifications() {
+  if (!('Notification' in window)) { toast('المتصفح ده مبيسمحش بالإشعارات', 'err'); return; }
+  const res = await Notification.requestPermission();
+  if (res === 'granted') toast('الإشعارات اتظبطت');
+  else if (res === 'denied') toast('اترفضت — تفتحها من إعدادات الجهاز', 'err');
+  else toast('لسه مسألناش');
+}
+
+/* one real OS notification, with the member's name as its title */
+async function notifyFromMember(name, body) {
+  if (!('Notification' in window)) return { ok: false, why: 'no-notification-api' };
+  if (Notification.permission !== 'granted') {
+    const asked = await Notification.requestPermission();
+    if (asked !== 'granted') return { ok: false, why: 'permission-' + asked };
+  }
+  const reg = await navigator.serviceWorker.ready;
+  await reg.showNotification(name, {
+    body: body || 'كتب في الغرفة',
+    tag: 'ghurfa-test',
+    dir: 'rtl',
+    lang: 'ar',
+    icon: 'assets/icons/icon-192.png',
+    badge: 'assets/icons/favicon-32.png',
+    data: { url: './' }
+  });
+  return { ok: true };
+}
+
+function openSystemSettingsHint(what) {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua);
+  const msg = ios
+    ? 'الإعدادات ← ' + what + ' ← الغرفة'
+    : 'إعدادات الجهاز ← التطبيقات ← الغرفة ← ' + what;
+  toast(msg);
+}
+
 function openSettings(focusProvider) {
   const box = el('div');
 
@@ -3486,6 +3540,64 @@ function openSettings(focusProvider) {
   };
   installCard.appendChild(instBtn);
   box.appendChild(installCard);
+
+
+  // ---- permissions, one place, real states
+  const permCard = el('div', 'card');
+  permCard.style.marginBottom = '16px';
+  permCard.appendChild(el('h3', null, 'الأذونات'));
+  permCard.appendChild(el('p', null, 'إشعار الغرفة بييجي باسم اللي كتب. الحالة هنا من الجهاز نفسه، مش محفوظة عندنا.'));
+
+  const permRows = [
+    { name: 'notifications', label: 'الإشعارات', note: 'إشعار الغرفة بييجي باسم اللي كتب' },
+    { name: 'microphone', label: 'الميكروفون' },
+    { name: 'camera', label: 'الكاميرا' },
+    { name: 'geolocation', label: 'الموقع' }
+  ];
+  const paintPerm = async () => {
+    for (const r of permRows) {
+      const st = await permState(r.name);
+      r.state = st;
+      const pill = r.pill;
+      pill.textContent = permLabel(st);
+      pill.className = 'permstate ' + (st === 'granted' ? 'ok' : st === 'denied' ? 'bad' : '');
+      r.act.textContent = st === 'denied' ? 'افتح الإعدادات' : st === 'granted' ? (r.name === 'notifications' ? 'جرّب إشعار' : 'تم') : 'اسمح';
+    }
+  };
+
+  for (const r of permRows) {
+    const row = el('div', 'permrow');
+    const txt = el('div', 'grow');
+    txt.appendChild(el('div', 'permlabel', r.label));
+    if (r.note) txt.appendChild(el('div', 'permnote', r.note));
+    const pill = el('span', 'permstate');
+    const act = el('button', 'btn sm permaact');
+    r.pill = pill; r.act = act;
+    act.onclick = async () => {
+      if (r.state === 'denied') { openSystemSettingsHint(r.label); return; }
+      if (r.name === 'notifications') {
+        if (r.state === 'granted') {
+          const m = state.members.find((x) => !x.muted) || state.members[0];
+          const who = m ? m.name : state.owner.name;
+          const res = await notifyFromMember(who, 'دي تجربة — كده هيوصلك اسم اللي كتب');
+          toast(res.ok ? 'بعته — شوف شريط الإشعارات' : 'مش قادر أبعت إشعار', res.ok ? '' : 'err');
+        } else await askNotifications();
+      } else if (r.name === 'geolocation') {
+        navigator.geolocation.getCurrentPosition(() => paintPerm(), () => paintPerm(), { timeout: 8000 });
+      } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia(r.name === 'camera' ? { video: true } : { audio: true });
+          stream.getTracks().forEach((t) => t.stop());
+        } catch (e) { /* the OS keeps its own answer */ }
+        paintPerm();
+      }
+    };
+    row.append(txt, pill, act);
+    permCard.appendChild(row);
+  }
+  box.appendChild(permCard);
+  paintPerm();
+  setInterval(() => { if (document.body.contains(permCard)) paintPerm(); else clearInterval(); }, 4000);
 
   const about = el('div', 'hintline');
   about.style.textAlign = 'center';
