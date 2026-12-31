@@ -39,6 +39,8 @@ const ICON = {
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-6 6"/></svg>',
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
+  panelSide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.6"/><path d="M14.5 4v16"/><path d="M8.5 9.5L11 12l-2.5 2.5"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
   gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 17.5a9 9 0 1 1 15.6 0"/><path d="M12 13.5l4.2-4.6"/><circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>'
 };
@@ -1791,6 +1793,16 @@ window.addEventListener('beforeinstallprompt', (e) => {
 async function boot() {
   wire();
   renderAll();
+  applyPanelSide();
+  renderPanelTab();
+  window.addEventListener('resize', () => {
+    if (state.panel?.hidden && !LANDSCAPE_PANEL()) { state.panel.hidden = false; save(); }
+    renderPanelTab();
+    if (document.querySelector('.screenview')) {
+      const h = document.querySelector('.screenview .sv-head');
+      if (h && !h.querySelector('.panelctl')) panelControls(h);
+    }
+  });
   renderAttachBar();
   renderTyping();
   renderReplyBar();
@@ -1901,6 +1913,53 @@ function closeScreen() {
   old.classList.remove('in');
   if (!document.querySelector('.screenview.in')) document.body.classList.remove('screen-open');
   setTimeout(() => old.remove(), 220);
+}
+
+const LANDSCAPE_PANEL = () => window.matchMedia('(min-width: 1024px) and (orientation: landscape)').matches;
+
+function applyPanelSide() {
+  const side = state.panel?.side === 'left' ? 'left' : 'right';
+  document.body.classList.toggle('panel-side-left', side === 'left');
+  document.body.classList.toggle('panel-side-right', side === 'right');
+  const tab = document.querySelector('.panelTab');
+  if (tab) { tab.classList.toggle('side-left', side === 'left'); tab.classList.toggle('side-right', side === 'right'); }
+}
+
+function renderPanelTab() {
+  const old = document.querySelector('.panelTab');
+  if (old) old.remove();
+  if (!state.panel?.hidden || !LANDSCAPE_PANEL()) return;
+  const tab = el('button', 'panelTab side-' + (state.panel.side === 'left' ? 'left' : 'right'));
+  tab.innerHTML = ICON.users;
+  tab.title = 'رجّع الأعضاء';
+  tab.setAttribute('aria-label', 'رجّع لوحة الأعضاء');
+  tab.onclick = () => { state.panel.hidden = false; save(); openMembers(); };
+  document.body.appendChild(tab);
+  applyPanelSide();
+}
+
+function panelControls(head) {
+  if (!LANDSCAPE_PANEL()) return;
+  const side = el('button', 'icon-btn ghost panelctl');
+  side.innerHTML = ICON.panelSide;
+  side.title = 'اللوحة على الناحية التانية';
+  side.setAttribute('aria-label', 'غيّر ناحية اللوحة');
+  side.onclick = () => {
+    state.panel.side = state.panel.side === 'left' ? 'right' : 'left';
+    save();
+    applyPanelSide();
+  };
+  const hide = el('button', 'icon-btn ghost panelctl hide');
+  hide.innerHTML = ICON.chevron;
+  hide.title = 'إخفاء اللوحة';
+  hide.setAttribute('aria-label', 'إخفاء لوحة الأعضاء');
+  hide.onclick = () => {
+    state.panel.hidden = true;
+    save();
+    closeScreen();
+    renderPanelTab();
+  };
+  head.append(side, hide);
 }
 
 function openMembers() {
@@ -2037,7 +2096,11 @@ function openMembers() {
   search.oninput = () => { q = search.value; paint(); };
   paintChips();
   paint();
+  if (state.panel?.hidden) { state.panel.hidden = false; save(); }
   openScreen('الأعضاء', box);
+  const head2 = document.querySelector('.screenview .sv-head');
+  if (head2) panelControls(head2);
+  applyPanelSide();
 }
 
 /* ----- edit member ----- */

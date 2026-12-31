@@ -76,6 +76,7 @@ function seed() {
     usage: { day: '', models: {} },
     limits: {},
     supervision: { on: false, memberId: null },
+    panel: { side: 'right', hidden: false },
     members: [],
     messages: []
   };
@@ -126,6 +127,8 @@ function load() {
     s.keys = Object.assign({ gemini: '', groq: '', openrouter: '', anthropic: '' }, s.keys || {});
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
+    s.panel = s.panel || { side: 'right', hidden: false };
+    if (s.panel.side !== 'left' && s.panel.side !== 'right') s.panel.side = 'right';
     s.models = s.models || {};
     s.memory = s.memory || {};
     s.room = Object.assign({ anchors: [], topics: [], recent: '', at: 0, manual: { anchors: [], topics: [] }, hide: [] }, s.room || {});

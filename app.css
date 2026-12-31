@@ -1130,17 +1130,14 @@ html[data-theme="light"] .wd { animation-name: wdInLight; }
 @media (min-width: 1024px) and (orientation: landscape) {
   .app { --maxw: 700px; }
   .screenview {
-    inset: 0 auto 0 0;
     width: 430px; max-width: 42vw;
-    border-inline-end: 1px solid var(--line-2);
-    box-shadow: -18px 0 48px rgba(0,0,0,.28);
     background: var(--bg);
     background-image: var(--bg-grad);
     background-repeat: no-repeat;
-    border-start-end-radius: 0;
   }
-  html[dir="ltr"] .screenview { box-shadow: 18px 0 48px rgba(0,0,0,.28); }
-  html[dir="rtl"] .screenview { inset: 0 0 0 auto; }
+  /* his choice decides the side, not the page direction */
+  body.panel-side-right .screenview { inset: 0 0 0 auto; border-left: 1px solid var(--line-2); box-shadow: -18px 0 48px rgba(0,0,0,.28); }
+  body.panel-side-left  .screenview { inset: 0 auto 0 0; border-right: 1px solid var(--line-2); box-shadow: 18px 0 48px rgba(0,0,0,.28); }
   .mscreen { max-width: none; }
   .mlist { grid-template-columns: minmax(0,1fr); padding: 4px 14px 16px; }
   .sv-head { padding: 18px 16px 8px; }
@@ -1148,7 +1145,24 @@ html[data-theme="light"] .wd { animation-name: wdInLight; }
   .msearch { margin: 0 16px 10px; }
   .fchips { padding: 0 16px 8px; }
   .mfoot { padding: 10px 16px 14px; }
-  /* the panel sits on the inline-start edge, so the room column centers in what is left */
-  body.screen-open .app { transform: translateX(calc(-0.5 * min(430px, 42vw))); transition: transform .26s var(--ease); }
-  html[dir="ltr"] body.screen-open .app { transform: translateX(calc(0.5 * min(430px, 42vw))); }
+  /* the room column centers in what the panel leaves */
+  body.screen-open.panel-side-right .app { transform: translateX(calc(-0.5 * min(430px, 42vw))); transition: transform .26s var(--ease); }
+  body.screen-open.panel-side-left  .app { transform: translateX(calc(0.5 * min(430px, 42vw))); transition: transform .26s var(--ease); }
+}
+
+/* the tab that brings the panel back after he hides it */
+.panelTab { display: none; }
+@media (min-width: 1024px) and (orientation: landscape) {
+  .panelTab {
+    display: flex; align-items: center; justify-content: center;
+    position: fixed; top: 50%; margin-top: -42px; width: 34px; height: 84px;
+    z-index: 40; padding: 0; border: 1px solid var(--line-2); background: var(--surface);
+    color: var(--text-2); box-shadow: var(--shadow-md); cursor: pointer;
+  }
+  .panelTab svg { width: 19px; height: 19px; }
+  .panelTab.side-right { right: 0; border-right: 0; border-radius: 14px 0 0 14px; }
+  .panelTab.side-left  { left: 0;  border-left: 0;  border-radius: 0 14px 14px 0; }
+  .sv-head .panelctl { width: 34px; height: 34px; }
+  .sv-head .panelctl svg { width: 18px; height: 18px; }
+  body.panel-side-right .panelctl.hide svg { transform: scaleX(-1); }
 }
