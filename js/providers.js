@@ -132,10 +132,17 @@ export const PROVIDERS = {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
       if (!res.ok) await throwFor(res);
       const j = await res.json();
-      const out = (j.models || [])
-        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .filter((m) => !/embedding|aqa|imagen|veo|tts/i.test(m.name))
-        .map((m) => ({ id: m.name.replace(/^models\//, ''), label: (m.displayName || m.name).replace(/^models\//, '') }));
+      const out = (j.models || []).map((m) => {
+        const id = String(m.name || '').replace(/^models\//, '');
+        const label = String(m.displayName || id).replace(/^models\//, '');
+        const canGenerate = (m.supportedGenerationMethods || []).includes('generateContent');
+        const media = /embedding|aqa|imagen|veo|tts|image|audio|live/i.test(id);
+        return {
+          id, label,
+          chat: canGenerate && !media,
+          why: !canGenerate ? 'مش شات — مش بيدعم generateContent' : (media ? 'توليد صور أو صوت أو إمبيدنج' : '')
+        };
+      });
       return sortModels(out);
     },
     async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image }) {
@@ -198,10 +205,10 @@ export const PROVIDERS = {
       const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
       if (!res.ok) await throwFor(res);
       const j = await res.json();
-      const out = (j.data || [])
-        .map((m) => m.id)
-        .filter((m) => !/whisper|tts|guard|distil|moderation|embed/i.test(m))
-        .map((m) => ({ id: m, label: prettyModelName(m) }));
+      const out = (j.data || []).map((m) => {
+        const media = /whisper|tts|guard|distil|moderation|embed/i.test(m.id);
+        return { id: m.id, label: prettyModelName(m.id), chat: !media, why: media ? 'صوت أو حماية أو إمبيدنج — مش شات' : '' };
+      });
       return sortModels(out);
     },
     async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
@@ -244,10 +251,20 @@ export const PROVIDERS = {
       const res = await fetch('https://openrouter.ai/api/v1/models');
       if (!res.ok) await throwFor(res);
       const j = await res.json();
-      const out = (j.data || [])
-        .filter((m) => String(m.id).endsWith(':free'))
-        .map((m) => ({ id: m.id, label: (m.name || m.id).replace(/\s*\(free\)$/i, ''), free: true }));
-      return out.sort((a, b) => a.label.localeCompare(b.label));
+      const out = (j.data || []).map((m) => {
+        const id = String(m.id);
+        const free = id.endsWith(':free');
+        const media = /image|embed|tts|whisper|audio|moderation/i.test(id);
+        return {
+          id,
+          label: String(m.name || id).replace(/\s*\(free\)$/i, ''),
+          free,
+          chat: !media,
+          paid: !free && !media,
+          why: media ? 'موديل صور أو صوت أو إمبيدنج' : (free ? '' : 'مش مجاني — محتاج رصيد على OpenRouter')
+        };
+      });
+      return out.sort((a, b) => Number(b.chat && !b.paid) - Number(a.chat && !a.paid) || a.label.localeCompare(b.label));
     },
     async *stream({ key, model, system, messages, signal, temperature = 0.85, maxTokens = 2048, meta, image }) {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -293,7 +310,7 @@ export const PROVIDERS = {
       const res = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: apiHeaders(key) });
       if (!res.ok) await throwFor(res);
       const j = await res.json();
-      return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
+      return (j.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id, chat: true, why: '' }));
     },
     async *stream({ key, model, system, messages, signal, maxTokens = 2048, meta, image }) {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -401,13 +418,14 @@ export function prettyModelName(id) {
 }
 
 function sortModels(list) {
+  const rank = (m) => (m.chat === false ? 2 : 0) + (m.paid ? 1 : 0);
   const score = (m) => {
     const id = m.id.toLowerCase();
     if (/flash-lite|lite|mini|instant|8b|small/.test(id)) return 2;
     if (/flash/.test(id)) return 1;
     return 3;
   };
-  return [...list].sort((a, b) => score(a) - score(b) || a.id.localeCompare(b.id));
+  return [...list].sort((a, b) => rank(a) - rank(b) || score(a) - score(b) || a.id.localeCompare(b.id));
 }
 
 export async function testKey(provider, key) {

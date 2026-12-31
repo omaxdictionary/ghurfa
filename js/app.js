@@ -478,21 +478,48 @@ function lineOf(m) {
   return `${who}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 100)}`;
 }
 
+function normWord(w) {
+  let t = String(w).replace(/[^\p{L}\p{N}]/gu, '');
+  if (t.length > 4 && t.startsWith('و')) t = t.slice(1);
+  return t;
+}
+
+// phrases, not single words: two or three content words that keep coming back together
 function topicsOf(rows) {
-  const freq = new Map();
+  const single = new Map();
+  const multi = new Map();
+  const bump = (map, k) => map.set(k, (map.get(k) || 0) + 1);
   for (const m of rows) {
-    const words = String(m.text || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/);
-    for (const w of words) {
-      const t = w.trim();
-      if (t.length < 4 || STOP.has(t) || /^\d+$/.test(t)) continue;
-      freq.set(t, (freq.get(t) || 0) + 1);
+    const words = String(m.text || '').split(/\s+/).map(normWord).filter(Boolean);
+    const inMsg = new Set();
+    for (let i = 0; i < words.length; i += 1) {
+      const a = words[i];
+      if (a.length < 4 || STOP.has(a) || /^\d+$/.test(a)) continue;
+      if (!inMsg.has(a)) { bump(single, a); inMsg.add(a); }
+      const parts = [a];
+      for (let j = i + 1; j < Math.min(words.length, i + 4) && parts.length < 3; j += 1) {
+        const b = words[j];
+        if (b.length < 3 || STOP.has(b) || /^\d+$/.test(b)) continue;
+        parts.push(b);
+        const phrase = parts.join(' ');
+        if (!inMsg.has(phrase)) { bump(multi, phrase); inMsg.add(phrase); }
+      }
     }
   }
-  return [...freq.entries()]
-    .filter(([, n]) => n >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12)
-    .map(([w]) => w);
+  const chosen = [];
+  const phrases = [...multi.entries()].filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1] || y[0].length - x[0].length);
+  for (const [phrase] of phrases) {
+    if (chosen.length >= 8) break;
+    if (chosen.some((c) => c.includes(phrase))) continue;
+    chosen.push(phrase);
+  }
+  const words = [...single.entries()].filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]);
+  for (const [w] of words) {
+    if (chosen.length >= 8) break;
+    if (chosen.some((c) => c.split(' ').includes(w))) continue;
+    chosen.push(w);
+  }
+  return chosen;
 }
 
 function buildRoomMemory() {
@@ -1596,11 +1623,15 @@ function openModelPicker(provider, current, onPick) {
       list.appendChild(n);
     }
     for (const it of items) {
-      const b = el('button', 'model-item' + (it.id === current ? ' sel' : '') + (it.free ? ' free' : ''));
-      const l = el('span', null, esc(it.label || prettyModelName(it.id)));
-      const r = el('span', 'mid', esc(it.id));
-      b.append(l, r);
-      b.onclick = () => { onPick(it.id); closeSheet(); };
+      const off = it.chat === false || it.paid;
+      const b = el('button', 'model-item' + (it.id === current ? ' sel' : '') + (it.free ? ' free' : '') + (off ? ' off' : ''));
+      b.append(el('span', null, esc(it.label || prettyModelName(it.id))), el('span', 'mid', esc(it.id)));
+      if (off) {
+        b.disabled = true;
+        b.appendChild(el('span', 'mwhy', esc(it.why || 'مش متاح للشات')));
+      } else {
+        b.onclick = () => { onPick(it.id); closeSheet(); };
+      }
       list.appendChild(b);
     }
   };
@@ -1660,8 +1691,15 @@ function openAddMember() {
       if (note) modelBox.appendChild(el('div', 'hintline', esc(note)));
       const list = el('div', 'model-list');
       for (const it of items) {
-        const b = el('button', 'model-item' + (draft.model === it.id ? ' sel' : '') + (it.free ? ' free' : ''));
+        const off = it.chat === false || it.paid;
+        const b = el('button', 'model-item' + (draft.model === it.id ? ' sel' : '') + (it.free ? ' free' : '') + (off ? ' off' : ''));
         b.append(el('span', null, esc(it.label || it.id)), el('span', 'mid', esc(it.id)));
+        if (off) {
+          b.disabled = true;
+          b.appendChild(el('span', 'mwhy', esc(it.why || 'مش متاح للشات')));
+          list.appendChild(b);
+          continue;
+        }
         b.onclick = () => {
           draft.model = it.id;
           if (!draft.name) draft.name = suggestName(it.id, p);
@@ -1673,9 +1711,10 @@ function openAddMember() {
         list.appendChild(b);
       }
       modelBox.appendChild(list);
-      if (!draft.model && items.length) {
-        draft.model = items[0].id;
-        if (!draft.name) { draft.name = suggestName(items[0].id, p); nameIn.value = draft.name; }
+      const firstOk = items.find((x) => x.chat !== false && !x.paid);
+      if (!draft.model && firstOk) {
+        draft.model = firstOk.id;
+        if (!draft.name) { draft.name = suggestName(firstOk.id, p); nameIn.value = draft.name; }
         list.querySelector('.model-item')?.classList.add('sel');
         details.style.display = '';
       }
@@ -1685,7 +1724,11 @@ function openAddMember() {
     if (!key) { loading.remove(); fallbackList('مفيش مفتاح محفوظ — دي قايمة مبدئية، وحط المفتاح في الإعدادات عشان الردود تشتغل.'); return; }
     listModels(draft.provider, key).then((items) => {
       loading.remove();
-      if (!items.length) { fallbackList('الحساب مرجّعش موديلات — دي قايمة مبدئية.'); return; }
+      if (!items.length) { fallbackList('الحساب مرجّع صفر موديلات. دي قايمة مبدئية مش من حسابك — اتأكد من المفتاح.'); return; }
+      if (!items.some((x) => x.chat !== false && !x.paid)) {
+        render(items, 'كل الموديلات اللي رجّعها الحساب مش شات أو مش مجانية. دي كل اللي موجود، ومقفول اللي مش ينفع.');
+        return;
+      }
       render(items);
     }).catch((e) => {
       loading.remove();
@@ -1970,11 +2013,27 @@ function memList(kind, items, rerender) {
   });
   const add = el('button', 'btn sm memadd', kind === 'anchors' ? '+ ضيف سطر' : '+ ضيف موضوع');
   add.onclick = () => {
-    const v = window.prompt(kind === 'anchors' ? 'اكتب السطر اللي عايز الأعضاء يفتكروه' : 'اكتب الموضوع');
-    if (!v || !v.trim()) return;
-    pushMem(kind, v.trim());
-    buildRoomMemory();
-    rerender();
+    if (wrap.querySelector('.memnew')) return;
+    add.hidden = true;
+    const editor = el('div', 'memrow memnew');
+    const ta = el('textarea', 'input meminput');
+    ta.rows = 2;
+    ta.placeholder = kind === 'anchors' ? 'اكتب السطر اللي عايزهم يفتكروه…' : 'اكتب الموضوع…';
+    const okBtn = el('button', 'btn sm', 'ضيف');
+    const cancel = el('button', 'btn sm', 'إلغاء');
+    okBtn.onclick = () => {
+      const v = ta.value.trim();
+      if (!v) { cancel.onclick(); return; }
+      pushMem(kind, v);
+      buildRoomMemory();
+      rerender();
+    };
+    cancel.onclick = () => { editor.remove(); add.hidden = false; };
+    const acts = el('div', 'row memacts');
+    acts.append(okBtn, cancel);
+    editor.append(ta, acts);
+    wrap.appendChild(editor);
+    ta.focus();
   };
   wrap.appendChild(add);
   return wrap;
