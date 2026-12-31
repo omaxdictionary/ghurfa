@@ -27,6 +27,11 @@ async function explain(res) {
     detail = j?.error?.message || j?.message || j?.error || '';
   } catch { detail = body.slice(0, 160); }
   const daily = /per day|per-day|RPD|daily|quota|exceeded your current quota/i.test(String(detail));
+  let limitSource = null;
+  try {
+    const j2 = JSON.parse(body);
+    limitSource = j2?.error?.metadata?.limit_source || j2?.metadata?.limit_source || null;
+  } catch { /* not json */ }
   const noVision = res.status === 400 && /image|vision|multimodal|media type|content type|does not support/i.test(String(detail));
   const kind = noVision ? 'novision'
     : (res.status === 401 || res.status === 403) ? 'key'
@@ -43,13 +48,15 @@ async function explain(res) {
   else if (res.status === 429) msg = daily ? ERR.quota : ERR.rate;
   else if (res.status >= 500) msg = 'خدمة الموديل واقعة دلوقتي. جرّب تاني.';
   else msg = `حصل خطأ (${res.status})${detail ? ': ' + detail : ''}`;
-  return { msg, kind: /api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail) ? 'key' : kind };
+  return { msg, kind: /api key not valid|api_key_invalid|invalid api key|incorrect api key|unauthorized/i.test(detail) ? 'key' : kind, detail, limitSource };
 }
 
 async function throwFor(res) {
-  const { msg, kind } = await explain(res);
+  const { msg, kind, detail, limitSource } = await explain(res);
   const e = fail(msg, res.status);
   e.kind = kind;
+  e.providerMsg = detail || '';
+  e.limitSource = limitSource || null;
   throw e;
 }
 
@@ -184,6 +191,12 @@ export const PROVIDERS = {
             yield { image: `data:${inline.mimeType || inline.mime_type || 'image/png'};base64,${inline.data}` };
           }
         }
+        const u = j?.usageMetadata;
+        if (u && meta) {
+          const inTok = num(u.promptTokenCount) || 0;
+          const outTok = num(u.candidatesTokenCount) || 0;
+          meta.usage = { in: inTok, out: outTok, total: inTok + outTok };
+        }
         const block = j?.promptFeedback?.blockReason;
         if (block && !any) throw new Error('الموديل رفض يرد على الرسالة دي (فلتر المحتوى).');
       }
@@ -231,6 +244,11 @@ export const PROVIDERS = {
         let j; try { j = JSON.parse(data); } catch { continue; }
         const d = j?.choices?.[0]?.delta?.content;
         if (d) { any = true; yield d; }
+        if (j?.usage && meta) {
+          const inTok = num(j.usage.prompt_tokens) || 0;
+          const outTok = num(j.usage.completion_tokens) || 0;
+          meta.usage = { in: inTok, out: outTok, total: inTok + outTok };
+        }
       }
       if (!any) throw new Error(ERR.empty);
     }
@@ -397,6 +415,18 @@ export async function readKeyUsage(provider, key) {
   const j = await res.json();
   const d = j?.data || {};
   const f = d.free_model_daily_requests || null;
+  // the account balance lives on its own endpoint; the key endpoint only knows the key's own cap
+  let credits = null;
+  try {
+    const cr = await fetch('https://openrouter.ai/api/v1/credits', { headers: { Authorization: `Bearer ${key}` } });
+    if (cr.ok) {
+      const cj = await cr.json();
+      const cd = cj?.data || {};
+      const total = num(cd.total_credits);
+      const used = num(cd.total_usage);
+      if (total != null && used != null) credits = { total, used, balance: Math.max(0, total - used) };
+    }
+  } catch { credits = null; }
   return {
     supported: true,
     at: Date.now(),
@@ -404,7 +434,8 @@ export async function readKeyUsage(provider, key) {
     usage: num(d.usage),
     limit: num(d.limit),
     remaining: num(d.limit_remaining),
-    isFreeTier: !!d.is_free_tier
+    isFreeTier: !!d.is_free_tier,
+    credits
   };
 }
 

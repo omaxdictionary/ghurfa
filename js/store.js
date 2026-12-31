@@ -225,6 +225,43 @@ export function recordUse(provider, model) {
   return row;
 }
 
+// ----- local request counters (the app's own tally, never a provider figure) -----
+// Google resets its limits at midnight Pacific, so the local day follows that clock.
+export function pacificDay(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+
+export function bumpLocal(provider, model, tokens = 0) {
+  state.local = state.local || {};
+  const k = provider + ':' + model;
+  const day = pacificDay();
+  const now = Date.now();
+  let row = state.local[k];
+  if (!row || row.day !== day) row = state.local[k] = { day, rpd: 0, reqs: [], toks: [] };
+  row.rpd += 1;
+  row.reqs = (row.reqs || []).filter((t) => now - t < 60000).concat(now);
+  if (tokens) row.toks = (row.toks || []).filter(([t]) => now - t < 60000).concat([[now, tokens]]);
+  else row.toks = (row.toks || []).filter(([t]) => now - t < 60000);
+  save();
+  return row;
+}
+
+export function localWindow(provider, model) {
+  const row = (state.local || {})[provider + ':' + model];
+  const day = pacificDay();
+  if (!row || row.day !== day) return { day, rpd: 0, rpm: 0, tpm: 0, hasTokens: false };
+  const now = Date.now();
+  const reqs = (row.reqs || []).filter((t) => now - t < 60000);
+  const toks = (row.toks || []).filter(([t]) => now - t < 60000);
+  return {
+    day,
+    rpd: row.rpd || 0,
+    rpm: reqs.length,
+    tpm: toks.reduce((a, [, n]) => a + n, 0),
+    hasTokens: toks.length > 0
+  };
+}
+
 export function setLimit(key, data) {
   state.limits = state.limits || {};
   state.limits[key] = Object.assign({ at: Date.now() }, data);

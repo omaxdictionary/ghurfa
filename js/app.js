@@ -2,7 +2,7 @@
 import {
   state, save, COLORS, PROVIDER_ORDER, DEFAULT_MODELS, makeMember, memberById,
   hasKey, keysFor, addMessage, findMessage, formatTime, formatDay, resetAll,
-  usedToday, recordUse, setLimit, getLimit
+  usedToday, recordUse, setLimit, getLimit, bumpLocal, localWindow, pacificDay
 } from './store.js';
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
@@ -1238,6 +1238,8 @@ async function attemptReply(member, model, ctx, key) {
     msg.status = 'done';
     msg.model = model;
     recordUse(member.provider, model);
+    bumpLocal(member.provider, model, (meta.usage && meta.usage.total) || 0);
+    setLimit(member.provider + ':' + model, { blocked: null });
     if (meta.rate) setLimit(member.provider + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
     save();
@@ -1245,6 +1247,18 @@ async function attemptReply(member, model, ctx, key) {
     renderMessages();
     return { ok: true, msgId: msg.id, text };
   } catch (e) {
+    // 402 / 429 are not a hiccup: the provider said this key is out. remember why, so the usage page can show it in red.
+    const code = e && e.status;
+    if (!timedOut && (code === 402 || code === 429)) {
+      setLimit(member.provider + ':' + model, {
+        blocked: {
+          at: Date.now(),
+          status: code,
+          source: (e && e.limitSource) || null,
+          msg: (e && e.providerMsg) || friendlyError(e)
+        }
+      });
+    }
     msg.status = 'error';
     msg.error = timedOut ? 'المزود مش بيرد — استنيت 20 ثانية ووقفت.' : friendlyError(e);
     msg.text = '';
@@ -2566,9 +2580,32 @@ function keyTail(k) {
   return '••••' + String(k).slice(-4);
 }
 
+function blockedOf(pid, modelId) {
+  const snap = getLimit(pid + ':' + modelId);
+  return snap && snap.blocked ? snap.blocked : null;
+}
+
+function blockedBox(pid, modelId) {
+  const b = blockedOf(pid, modelId);
+  if (!b) return null;
+  const box = el('div', 'ublocked');
+  const why = b.status === 402 ? 'المزود قال إن المفتاح ده مش فيه رصيد' : 'المزود قال إن الحد خلص';
+  box.appendChild(el('b', null, `واقف — ${why}`));
+  if (b.msg) {
+    const msg = el('span', 'umsg', esc(b.msg));
+    msg.setAttribute('dir', 'ltr');
+    box.appendChild(msg);
+  }
+  if (b.source) box.appendChild(el('span', 'usrc', `limit_source: ${b.source}`));
+  box.appendChild(el('span', 'utime', `${clockOf(b.at)} · ${b.status}`));
+  return box;
+}
+
 function modelRow(pid, row, extra) {
   const wrap = el('div', 'umodelwrap');
   const line = el('div', 'umodel');
+  const blocked = blockedOf(pid, row.id);
+  if (blocked) line.classList.add('is-blocked');
   const mark = el('span', 'ulogo sm');
   mark.innerHTML = LOGOS[logoKey({ provider: pid, model: row.id })] || '';
   const mid = el('div', 'umid');
@@ -2579,6 +2616,8 @@ function modelRow(pid, row, extra) {
   line.append(mark, mid, stat);
   wrap.appendChild(line);
   if (extra) wrap.appendChild(el('div', 'uline', extra));
+  const bb = blockedBox(pid, row.id);
+  if (bb) wrap.appendChild(bb);
   return wrap;
 }
 
@@ -2609,6 +2648,18 @@ function quotaLine(pre, tail, used, limit) {
   return box;
 }
 
+function num0(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+// what the app itself counted: requests in the last minute, today, and tokens when the model reports them
+function localLine(pid, modelId) {
+  const w = localWindow(pid, modelId);
+  const bits = [`آخر دقيقة: ${num0(w.rpm)} طلب`, `النهاردة: ${num0(w.rpd)} طلب`];
+  if (w.hasTokens) bits.push(`توكنز آخر دقيقة: ${num0(w.tpm)}`);
+  return `عداد التطبيق (الطلبات اللي عدّت) — ${bits.join(' · ')}`;
+}
+
 async function fillOpenRouterQuota(node) {
   const keys = keysFor('openrouter');
   if (!keys.length) {
@@ -2617,16 +2668,26 @@ async function fillOpenRouterQuota(node) {
     return;
   }
   node.className = 'ureal loading';
-  node.textContent = 'بنسأل OpenRouter عن العدّاد…';
+  node.textContent = 'بنسأل OpenRouter عن الرصيد والعدّاد…';
   const out = await Promise.all(keys.map(async (k, i) => {
     try { return { i, k, r: await readKeyUsage('openrouter', k) }; }
     catch (e) { return { i, k, err: friendlyError(e) }; }
   }));
   node.className = 'ureal';
   node.innerHTML = '';
-  const now = new Date();
-  const utcReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
-    .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  // the account balance is one figure per account, not per key
+  const withCredits = out.find((x) => x.r && x.r.credits);
+  if (withCredits) {
+    const c = withCredits.r.credits;
+    const box = el('div', 'uq');
+    box.appendChild(uqHead('رصيد الحساب', '', 'من /api/v1/credits',
+      `<span dir="ltr">$${c.balance.toFixed(2)}</span>`));
+    box.appendChild(el('div', 'uqnote',
+      `اتشحن $${c.total.toFixed(2)} واتصرف $${c.used.toFixed(2)}. الرقم ده على مستوى الحساب، فالمفاتيح كلها بتشرب منه.`));
+    node.appendChild(box);
+  }
+
   for (const { i, k, r, err } of out) {
     const tail = keyTail(k);
     const pre = i ? 'احتياطي' : 'أساسي';
@@ -2639,37 +2700,62 @@ async function fillOpenRouterQuota(node) {
       node.appendChild(box);
       continue;
     }
-    if (r.free && r.free.limit) {
-      setLimit('openrouter:' + tail, { free: r.free });
-      node.appendChild(quotaLine(pre, tail, r.free.used, r.free.limit));
-      continue;
-    }
     if (r.limit != null) {
       const left = r.remaining != null ? r.remaining : Math.max(0, r.limit - (r.usage || 0));
       const box = el('div', 'uq');
-      box.appendChild(uqHead(pre, tail, 'رصيد المفتاح', `<span>فاضل $${left.toFixed(2)}</span>`));
-      box.appendChild(el('div', 'uqnote', `سقف المفتاح من OpenRouter نفسه: $${r.limit.toFixed(2)}، ومش رصيد الحساب كله.`));
+      const spent = left <= 0;
+      box.appendChild(uqHead(pre, tail, 'سقف المفتاح',
+        `<span dir="ltr" style="color:${spent ? 'var(--danger)' : 'var(--text)'}">${spent ? 'خلص' : '$' + left.toFixed(2)}</span>`));
+      box.appendChild(el('div', 'uqnote',
+        `سقف المفتاح ده من OpenRouter: $${r.limit.toFixed(2)}، ومش رصيد الحساب. المفتاح التاني بياخد سقفه لوحده بس مبيزودش السرعة.`));
       node.appendChild(box);
-      continue;
+    } else {
+      const box = el('div', 'uq');
+      box.appendChild(uqHead(pre, tail, 'مفتاح', '<span>مفيش سقف مخصص</span>'));
+      box.appendChild(el('div', 'uqnote', 'OpenRouter مش بيرجّع سقف للمفتاح ده. السرعة على مستوى الحساب كله، فالمفتاح الزيادة مش بيزوّد القدرة.'));
+      node.appendChild(box);
     }
-    const box = el('div', 'uq');
-    box.appendChild(uqHead(pre, tail, 'مفتاح', '<span>مفيش سقف</span>'));
-    box.appendChild(el('div', 'uqnote', 'OpenRouter مش بيرجّع عدّاد للمفتاح ده: مفيش سقف مخصص عليه، ومش داخل في حد الموديلات المجانية.'));
-    node.appendChild(box);
+    if (r.free && r.free.limit) {
+      node.appendChild(quotaLine(pre, tail, r.free.used, r.free.limit));
+    }
   }
+  const now = new Date();
+  const utcReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+    .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   node.appendChild(el('div', 'uqnote',
-    `الرقم من OpenRouter نفسه، وبيتصفّر ${utcReset} بتوقيتك (نص الليل UTC). العدّاد على مستوى الحساب، فلو المفتاحين لنفس الحساب الرقم واحد. المعلن عندهم كمان: 20 طلب في الدقيقة للموديلات المجانية.`));
+    `الأرقام دي من OpenRouter نفسه، وعداد الموديلات المجانية بيصفّر ${utcReset} بتوقيتك (نص الليل UTC). لو المفتاحين على نفس الحساب، العدّاد والرصيد واحد.`));
 }
 
 function openUsage() {
   const box = el('div', 'usage');
   const now = new Date();
   const dayLabel = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' }).format(now);
-  const localReset = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const pacificReset = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
     .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
   box.appendChild(el('p', 'ulead',
-    `النهاردة ${esc(dayLabel)}. كل موديل في الغرفة واستخدامه، وفاضل كام لو المزود بيقوله. اللي مش من المزود مكتوب جنبه إنه من عداد التطبيق.`));
+    `النهاردة ${esc(dayLabel)}. الصفحة للقراءة بس. اللي جاي من المزود نفسه مكتوب جنبه، واللي التطبيق بيعدّه بنفسه مكتوب إنه عداد محلي.`));
+
+  // anything the providers told us is used up, at the top, in red
+  const blocked = [];
+  for (const m of state.members) {
+    if (m.model && blockedOf(m.provider, m.model)) blocked.push(m);
+  }
+  if (blocked.length) {
+    const warn = el('section', 'ucard ustop');
+    warn.appendChild(el('div', 'ustophead', 'واقفين دلوقتي'));
+    for (const m of blocked) {
+      const b = blockedOf(m.provider, m.model);
+      const row = el('div', 'ustoprow');
+      row.innerHTML = `<b>${esc(m.name)}</b>`
+        + `<span dir="ltr">${esc(m.model)}${b.msg ? ' · ' + esc(b.msg) : ''}</span>`
+        + (b.source ? `<em dir="ltr">limit_source: ${esc(b.source)}</em>` : '')
+        + `<em>${clockOf(b.at)} · ${b.status}</em>`;
+      warn.appendChild(row);
+    }
+    warn.appendChild(el('div', 'uqnote', 'الحالة دي جاية من رد المزود نفسه (402 أو 429)، وبتتشال أول ما الموديل يرد تاني.'));
+    box.appendChild(warn);
+  }
 
   const groups = [];
   for (const pid of PROVIDER_ORDER) {
@@ -2704,6 +2790,14 @@ function openUsage() {
     if (g.pid === 'openrouter') {
       card.appendChild(real);
       fillOpenRouterQuota(real);
+    } else if (g.pid === 'gemini') {
+      real.className = 'ureal note';
+      real.innerHTML = '<span>Google مش بيرجّع فاضل كام من الـ API، ومفيش endpoint بيقول الباقي. '
+        + 'اللي تحت عدّاد التطبيق على الجهاز ده: طلبات في الدقيقة، طلبات النهاردة، وتوكنز في الدقيقة لما الموديل يرجّعها. '
+        + `اليوم بيتصفّر ${pacificReset} بتوقيتك (نص الليل بتوقيت المحيط الهادي).</span>`
+        + '<div class="uqnote">الحد الفعلي لمشروعك في AI Studio، والعداد ده تقدير محلي — مش رقم من Google.</div>'
+        + (QUOTA[g.pid].limitsUrl ? `<div class="uqnote">${esc(QUOTA[g.pid].limitsUrl)}</div>` : '');
+      card.appendChild(real);
     } else {
       real.className = 'ureal note';
       real.innerHTML = `<span>${esc(QUOTA[g.pid].note)}</span>`
@@ -2715,14 +2809,12 @@ function openUsage() {
     const list = el('div', 'umodels');
     if (!g.models.length) list.appendChild(el('div', 'uempty', 'مفيش موديل من المزود ده في الغرفة.'));
     for (const row of g.models) {
-      let extra = '';
+      let extra = localLine(g.pid, row.id);
       if (g.pid === 'anthropic') {
         const snap = getLimit('anthropic:' + row.id);
         const rate = snap && snap.rate;
         if (rate && rate.reqLeft != null) {
-          extra = `فاضل ${rate.reqLeft}${rate.reqLimit ? ' من ' + rate.reqLimit : ''} في الدقيقة — من هيدر آخر رد (${clockOf(snap.at)}).`;
-        } else {
-          extra = 'لسه مفيش رد اتبعت من الموديل ده بعد، فمفيش قراءة من عندهم.';
+          extra += ` · من هيدر آخر رد: فاضل ${rate.reqLeft}${rate.reqLimit ? ' من ' + rate.reqLimit : ''} في الدقيقة (${clockOf(snap.at)})`;
         }
       }
       list.appendChild(modelRow(g.pid, row, extra));
@@ -2732,7 +2824,7 @@ function openUsage() {
   }
 
   box.appendChild(el('p', 'uqnote',
-    `عداد التطبيق بيعدّ الردود اللي وصلت فعلًا من كل موديل على الجهاز ده، وبيتصفّر ${localReset} بتوقيتك. مش رقم من المزود.`));
+    `عداد التطبيق بيعدّ الطلبات اللي اتبعتت من الجهاز ده فعلًا، وبيتصفّر ${pacificReset} بتوقيتك. مش رقم من المزود.`));
 
   openSheet('الاستخدام', box);
 }
