@@ -184,7 +184,9 @@ export const PROVIDERS = {
       }
       // an image model only draws when the request asks for a picture; TEXT stays on
       // so it can still answer in words when it declines to draw.
-      const gen = { temperature, topP: 0.95 };
+      // a high temperature with a high top-p is what makes a model circle the same sentence:
+      // capped here, on top of the loop guard in the room, so a member answers instead of rambling
+      const gen = { temperature: Math.min(Number(temperature) || 0.85, 0.8), topP: 0.9 };
       if (imageOut) gen.responseModalities = ['TEXT', 'IMAGE'];
       else gen.maxOutputTokens = maxTokens;
       // only when the member has a level the provider documents for this model

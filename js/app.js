@@ -566,6 +566,33 @@ function markdownish(text) {
 
 // A long answer is not a wall: it shows its beginning, fades at the cut, and one tap opens it.
 // Same rule in the chat and on the work board, so nothing long is either hidden or dumped.
+// A reply that starts repeating itself is cut at the first repeat. A member that rambles the
+// same sentence over and over makes the whole room look fake, so this runs on the text as it
+// arrives, not after the fact, and it is honest about it: the cut is marked under the message.
+function loopCut(text) {
+  const t = String(text || '');
+  if (t.length < 100) return -1;
+  const parts = [];
+  const re = /[^.!?؟\n]+[.!?؟\n]*/g;
+  let m;
+  while ((m = re.exec(t))) {
+    const s = m[0].replace(/\s+/g, ' ').trim();
+    if (s) parts.push({ s, i: m.index });
+  }
+  for (let i = 2; i < parts.length; i += 1) {
+    const a = parts[i - 2].s;
+    if (a.length >= 12 && a === parts[i - 1].s && a === parts[i].s) return parts[i - 1].i;   // keep one copy, cut the repeat
+  }
+  // a long stretch pasted twice in a row counts too, which is what a model does when it loses the thread
+  const half = Math.floor(t.length / 2);
+  if (half > 90) {
+    const tail = t.slice(-half).replace(/\s+/g, ' ').trim();
+    const before = t.slice(-half * 2, -half).replace(/\s+/g, ' ').trim();
+    if (tail && before && tail.slice(0, 90) === before.slice(0, 90)) return t.length - half;
+  }
+  return -1;
+}
+
 function maybeExpand(node, host, raw, max) {
   const limit = max || 320;
   if (String(raw || '').trim().length <= limit) return;
@@ -720,6 +747,7 @@ function msgNode(m) {
   if (m.noImage && m.status === 'done') {
     body.appendChild(el('div', 'imgcap', 'الموديل مردّش بصورة — ده رده بالكلام.'));
   }
+  if (m.loop) body.appendChild(el('div', 'loopnote', 'الرد كان بيكرر نفسه، فاتقص عند أول تكرار.'));
 
   if (m.status === 'done') {
     const meta = el('div', 'meta');
@@ -1616,6 +1644,7 @@ async function attemptReply(member, model, ctx, key, provider, account) {
   streaming = { controller, msgId: msg.id };
   setSendState();
   let text = '';
+  let loopChecked = 0;
   const meta = {};
   let timedOut = false;
   let idle = null;
@@ -1638,6 +1667,16 @@ async function attemptReply(member, model, ctx, key, provider, account) {
         if (!text) msg.steps.push({ t: Date.now(), label: 'أول كلمة وصلت' });
         text += chunk;
         msg.text = text;
+        if (text.length - loopChecked >= 120) {
+          loopChecked = text.length;
+          const cut = loopCut(text);
+          if (cut > 0) {
+            text = text.slice(0, cut).trim();
+            msg.text = text;
+            msg.loop = true;
+            break;
+          }
+        }
       } else if (chunk && chunk.image) {
         msg.steps.push({ t: Date.now(), label: 'الصورة وصلت' });
         msg.image = chunk.image;
@@ -1653,6 +1692,7 @@ async function attemptReply(member, model, ctx, key, provider, account) {
       const fw = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .imgwrap`);
       if (fw) { stopImgSteps(msg.id); fw.classList.add('gone'); }
     }
+    if (msg.loop) { try { controller.abort(); } catch { /* the words already stopped */ } }
     msg.steps.push({ t: Date.now(), label: `خلص (${text.trim().length} حرف)` });
     await drainStream(msg);
     msg.status = 'done';
@@ -2573,13 +2613,21 @@ async function runTask(task, m) {
     const ask = t.brief + (t.note ? '\n\nتصحيح من القائد: ' + t.note : '') +
       '\n\n(ده شغل جوه الغرفة. رد بالنتيجة نفسها بس، من غير مقدمات.)';
     const system = systemFor(m) + (t.goal ? '\n\nالمهمة الكبيرة اللي الشغل ده جزء منها: ' + t.goal : '');
+    let checked = 0;
     for await (const chunk of streamReply({
       provider: m.provider, key: taskKeyFor(m), model: m.model,
       system, messages: [{ role: 'user', content: ask }],
       temperature: 0.7, maxTokens: 1400, effort: m.effort || null,
       account: m.acctId || null, meta
     })) {
-      if (typeof chunk === 'string') text += chunk;
+      if (typeof chunk === 'string') {
+        text += chunk;
+        if (text.length - checked >= 120) {
+          checked = text.length;
+          const cut = loopCut(text);
+          if (cut > 0) { text = text.slice(0, cut).trim(); break; }
+        }
+      }
     }
     text = text.trim();
     if (!text) throw Object.assign(new Error('الموديل مردّش بأي كلام.'), { providerMsg: '' });

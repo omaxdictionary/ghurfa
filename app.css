@@ -1349,3 +1349,5 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .morebtn{appearance:none;border:0;background:transparent;color:var(--accent);font:inherit;
   font-size:12px;font-weight:600;padding:6px 0 0;cursor:pointer;display:block}
 .morebtn:hover{text-decoration:underline}
+
+.loopnote{margin-top:6px;font-size:11px;color:var(--text-3);line-height:1.6}
