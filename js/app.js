@@ -1082,11 +1082,27 @@ const RESET_NOTE = {
 
 function failCard(member, kind) {
   const p = PROVIDERS[member.provider] || { short: member.provider };
+  if (kind === 'nosession') {
+    return {
+      head: 'مفيش جلسة للحساب',
+      line: 'ده عضو مبني على حساب Claude، والحساب محتاج الإضافة تسلّم الغرفة جلسة شغالة عشان يرد.',
+      tail: 'افتح «حسابات Claude» في الإعدادات وسجّل دخول الحساب من هناك.'
+    };
+  }
   if (kind === 'nokey') {
+    // two different reasons, said differently: a key-model with no key, or an account-model
+    // with no session handed over by the extension
+    if (member.acctId) {
+      return {
+        head: 'مفيش جلسة للحساب',
+        line: 'ده عضو مبني على حساب Claude، والحساب محتاج الإضافة تسلّم الغرفة جلسة شغالة عشان يرد.',
+        tail: 'افتح «حسابات Claude» في الإعدادات وسجّل دخول الحساب من هناك.'
+      };
+    }
     return {
       head: 'مفيش مفتاح',
-      line: `مفيش مفتاح ${p.short} محفوظ على الجهاز، فمش قادر أرد.`,
-      tail: 'حطّه في الإعدادات وأنا أرد على طول.',
+      line: `ده عضو مبني على موديل من ${p.short}، ومفيش مفتاح ${p.short} في الغرفة، فمش قادر أرد.`,
+      tail: 'حطّه في الإعدادات › المفاتيح وأنا أرد على طول.',
       action: 'settings'
     };
   }
@@ -1807,6 +1823,11 @@ async function attemptReply(member, model, ctx, key, provider, account) {
     msg.status = 'error';
     msg.error = timedOut ? 'المزود مش بيرد — استنيت 20 ثانية ووقفت.' : friendlyError(e);
     msg.text = '';
+    // an account member has no key of its own: a 401 there means the extension handed over no
+    // session, which is a different thing from a wrong key and must read differently
+    const kindOut = (!timedOut && member.acctId && (Number(e && e.status) === 401 || (e && e.kind) === 'key'))
+      ? 'nosession'
+      : (timedOut ? 'timeout' : (e && e.kind));
     member.last = {
       at: Date.now(), ok: false, ms: Date.now() - startedAt,
       error: msg.error, status: code || null,
@@ -1814,7 +1835,7 @@ async function attemptReply(member, model, ctx, key, provider, account) {
     };
     save();
     renderMessages();
-    return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error, kind: timedOut ? 'timeout' : (e && e.kind) };
+    return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error, kind: kindOut };
   } finally {
     clearTimeout(idle);
     streaming = null;
@@ -2839,6 +2860,9 @@ function openBoard() {
 function openMembers() {
   const box = el('div', 'mscreen');
   const count = el('span', 'mcount', String(state.members.length));
+  const addMemberBtn = el('button', 'btn sm', ICON.plus + ' عضو');
+  addMemberBtn.style.marginTop = '8px';
+  addMemberBtn.onclick = () => openAddMember();
   const head = el('div', 'sv-sub');
   const sub = el('div', 'grow');
   const stopped = state.members.filter((m) => memberState(m).cls === 'bad').length;
@@ -2846,6 +2870,7 @@ function openMembers() {
   sub.textContent = `${state.members.length} موديل من ${provCount} مزوّدين` + (stopped ? ` · ${stopped} واقفين` : '');
   head.append(sub, count);
   box.appendChild(head);
+  box.appendChild(addMemberBtn);
 
   const mod = state.members.find((m) => m.role === 'moderator');
   if (mod) {
@@ -3052,7 +3077,7 @@ function openEditMember(mid) {
     openEditMember(m.id);
     toast('الموديل اتغير');
   });
-  box.appendChild(field('الموديل', modelBtn, `دوس عشان تختار من موديلات حسابك الحقيقية (${esc(PROVIDERS[m.provider]?.name || m.provider)}).`));
+  if (!m.acctId) box.appendChild(field('الموديل', modelBtn, `دوس عشان تختار من موديلات حسابك الحقيقية (${esc(PROVIDERS[m.provider]?.name || m.provider)}).`));
 
   const personaIn = el('textarea', 'input');
   personaIn.value = m.persona || '';
@@ -3110,6 +3135,31 @@ function openEditMember(mid) {
   }
   creSel.onchange = () => { m.perm.creativity = creSel.value; save(); };
   perms.appendChild(field('أسلوب الرد', creSel));
+
+  // an account member answers with a model that account actually has, picked here, per member
+  if (m.acctId) {
+    const pick = el('div', 'effbox');
+    pick.appendChild(el('div', 'efflabel', 'موديل الحساب'));
+    const chips = el('div', 'effchips');
+    const accModels = (state.models['anthropic:' + m.acctId] || []).filter((x) => x.chat !== false);
+    const paintPick = () => {
+      chips.innerHTML = '';
+      if (!accModels.length) {
+        const none = el('div', 'effwhy', 'الإضافة لسه ما بعتتش موديلات الحساب ده. أول ما توصل، هتظهر هنا للاختيار.');
+        chips.appendChild(none);
+        return;
+      }
+      for (const it of accModels) {
+        const b = el('button', 'effchip' + (m.model === it.id ? ' sel' : ''), it.label || prettyModelName(it.id));
+        b.onclick = () => { m.model = it.id; save(); paintPick(); renderAll(); };
+        chips.appendChild(b);
+      }
+    };
+    paintPick();
+    pick.appendChild(chips);
+    pick.appendChild(el('div', 'effwhy', 'دي الموديلات اللي الحساب ده بيقول إنها متاحة له، مش قايمة من عندنا.'));
+    perms.appendChild(pick);
+  }
 
   // effort: the values the provider itself documents, or a plain "not supported" instead of a dead control
   const eff = effortOf(m.provider, m.model);
@@ -3266,7 +3316,18 @@ function openModelPicker(provider, current, onPick) {
   };
   box.insertBefore(list, customRow);
 
-  if (!key) { fallback(); return; }
+  if (!key) {
+    // no key, no models: offering a model that cannot answer is a dead button
+    loading.remove();
+    const box2 = el('div', 'nokeyblock');
+    box2.appendChild(el('div', 'nokeyline', `مفيش مفتاح ${PROVIDERS[provider]?.short || provider} في الغرفة، فمفيش موديل من عنده يتحط هنا.`));
+    if (provider === 'anthropic') box2.appendChild(el('div', 'nokeywhy', 'حسابات Claude بتتضاف من «حسابات Claude»، ولازم الإضافة تسجّل الحساب الأول.'));
+    const go = el('button', 'btn sm', 'افتح الإعدادات');
+    go.onclick = () => { closeSheet(); openSettings(provider); };
+    box2.appendChild(go);
+    box.appendChild(box2);
+    return;
+  }
   listModels(provider, key).then((items) => {
     loading.remove();
     if (!items.length) { fallback(); return; }
@@ -3354,7 +3415,20 @@ function openAddMember() {
     };
     const fallbackList = (note) => render((DEFAULT_MODELS[draft.provider] || []).map((id) => ({ id, label: id })), note);
     const key = (state.keys[draft.provider] || '').trim();
-    if (!key) { loading.remove(); fallbackList('مفيش مفتاح محفوظ — دي قايمة مبدئية، وحط المفتاح في الإعدادات عشان الردود تشتغل.'); return; }
+    if (!key) {
+      // a model with no key behind it is a dead button, so it is not offered at all
+      loading.remove();
+      const empty = el('div', 'nokeyblock');
+      empty.appendChild(el('div', 'nokeyline', `مفيش مفتاح ${p.short} في الغرفة، فمفيش موديل من ${p.short} يتحط هنا.`));
+      if (draft.provider === 'anthropic') {
+        empty.appendChild(el('div', 'nokeywhy', 'حسابات Claude المجانية (Sonnet وHaiku) بتتضاف من «حسابات Claude» مش من هنا، ولازم الإضافة تسجّل الحساب الأول.'));
+      }
+      const go = el('button', 'btn sm', 'افتح الإعدادات وحط المفتاح');
+      go.onclick = () => openSettings(draft.provider);
+      empty.appendChild(go);
+      modelBox.appendChild(empty);
+      return;
+    }
     listModels(draft.provider, key).then((items) => {
       loading.remove();
       if (!items.length) { fallbackList('الحساب مرجّع صفر موديلات. دي قايمة مبدئية مش من حسابك — اتأكد من المفتاح.'); return; }

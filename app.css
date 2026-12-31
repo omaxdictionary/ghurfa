@@ -1359,3 +1359,8 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .acctform .frow{display:flex;gap:8px}
 .acctform .frow .btn{flex:1}
 .hintline.bad{color:var(--danger)}
+
+.nokeyblock{padding:12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line-2)}
+.nokeyline{font-size:12.5px;line-height:1.7;color:var(--text-2)}
+.nokeywhy{font-size:11.5px;line-height:1.7;color:var(--text-3);margin-top:6px}
+.nokeyblock .btn{margin-top:10px}
