@@ -11,17 +11,29 @@
       "package.json",
       "package-lock.json",
       ".gitignore",
-      "**/.*"
+      "**/.*",
+      ".github/**",
+      "_mock/**"
     ],
     "cleanUrls": true,
     "headers": [
       {
         "source": "/sw.js",
-        "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0" }]
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, max-age=0"
+          }
+        ]
       },
       {
         "source": "/manifest.json",
-        "headers": [{ "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" }]
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/manifest+json; charset=utf-8"
+          }
+        ]
       }
     ]
   }

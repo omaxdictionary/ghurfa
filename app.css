@@ -1126,52 +1126,70 @@ html[data-theme="light"] .wd { animation-name: wdInLight; }
   .mfoot { padding: 12px 24px 16px; }
 }
 
-/* tablet landscape and up: members is a side panel, the room keeps its column */
-@media (min-width: 1024px) and (orientation: landscape) {
+/* the members panel: a flyout card on phones, docked beside the chat on tablets */
+.panelview{
+  position:fixed; top:8px; bottom:8px; width:var(--pw, 86vw); max-width:calc(100vw - 24px);
+  z-index:60; display:flex; flex-direction:column; overflow:hidden;
+  background:var(--bg); background-image:var(--bg-grad); background-repeat:no-repeat;
+  border:1px solid var(--line-2); border-radius:22px; box-shadow:var(--shadow-lg);
+  transform:translateX(16px); opacity:0;
+  transition:transform .26s var(--ease), opacity .26s var(--ease), width .18s linear;
+}
+body.panel-side-right .panelview{ right:8px; }
+body.panel-side-left  .panelview{ left:8px; }
+body.panel-side-left  .panelview:not(.in){ transform:translateX(-16px); }
+.panelview.in{ transform:none; opacity:1; }
+.panelview.dragging{ transition:none; }
+
+/* the grab handle sits on the edge that faces the chat */
+.pgrip{ position:absolute; top:0; bottom:0; width:20px; cursor:col-resize; touch-action:none; z-index:2; }
+body.panel-side-right .pgrip{ left:-6px; }
+body.panel-side-left  .pgrip{ right:-6px; }
+.pgrip::after{
+  content:''; position:absolute; top:50%; margin-top:-22px; width:4px; height:44px; border-radius:999px;
+  background:var(--line-2); transition:background .2s var(--soft);
+}
+body.panel-side-right .pgrip::after{ left:4px; }
+body.panel-side-left  .pgrip::after{ right:4px; }
+.pgrip:hover::after, .panelview.dragging .pgrip::after{ background:var(--accent); }
+
+@media (min-width:700px){
+  .panelview{ top:0; bottom:0; border-radius:0; border:0; box-shadow:none; }
+  body.panel-side-right .panelview{ right:0; border-left:1px solid var(--line-2); }
+  body.panel-side-left  .panelview{ left:0;  border-right:1px solid var(--line-2); }
+  .sv-head { padding: 18px 20px 8px; }
+  .sv-sub { padding: 0 22px 10px; }
+  .msearch { margin: 0 20px 10px; }
+  .fchips { padding: 0 20px 8px; }
+  .mfoot { padding: 10px 20px 14px; border-top:1px solid var(--line); }
+  .mlist { grid-template-columns:minmax(0,1fr); padding:4px 16px 16px; row-gap:8px; }
+  .mrow { min-height:56px; padding:8px 12px; gap:12px; }
+  .mrow .mav { width:36px; height:36px; border-radius:12px; }
+  .mrow .mav svg { width:18px; height:18px; }
+  .mrow .switch { flex:none; align-self:center; }
+  .mfam { height:34px; padding:14px 6px 6px; align-items:center; }
+  .fchip { height:30px; display:inline-flex; align-items:center; }
+  .sv-head .panelctl { width:34px; height:34px; }
+  .sv-head .panelctl svg { width:18px; height:18px; }
+  body.panel-side-right .panelctl.hide svg { transform:scaleX(-1); }
+}
+@media (min-width:700px) and (max-width:1023px){
+  .mscreen { max-width:none; }
+}
+
+/* the room keeps its column clear of a docked panel on wide landscape */
+@media (min-width:1024px) and (orientation:landscape){
   .app { --maxw: 700px; }
-  .screenview {
-    /* one decided number: 380px, and never more than 36% of the screen */
-    width: 380px; max-width: 36vw;
-    background: var(--bg);
-    background-image: var(--bg-grad);
-    background-repeat: no-repeat;
-  }
-  /* his choice decides the side, not the page direction */
-  body.panel-side-right .screenview { inset: 0 0 0 auto; border-left: 1px solid var(--line-2); box-shadow: -18px 0 48px rgba(0,0,0,.28); }
-  body.panel-side-left  .screenview { inset: 0 auto 0 0; border-right: 1px solid var(--line-2); box-shadow: 18px 0 48px rgba(0,0,0,.28); }
-  .mscreen { max-width: none; }
-  /* one grid for every row: 56px rows, 36px icon tile, 12px gap, switch always inline-end */
-  .mlist { grid-template-columns: minmax(0,1fr); padding: 4px 14px 16px; row-gap: 8px; }
-  .mrow { min-height: 56px; padding: 8px 12px; gap: 12px; }
-  .mrow .mav { width: 36px; height: 36px; border-radius: 12px; }
-  .mrow .mav svg { width: 18px; height: 18px; }
-  .mrow .switch { flex: none; align-self: center; }
-  .mfam { height: 34px; padding: 14px 6px 6px; align-items: center; }
-  .fchip { height: 30px; display: inline-flex; align-items: center; }
-  .mfoot { border-top: 1px solid var(--line); }
-  .sv-head { padding: 18px 16px 8px; }
-  .sv-sub { padding: 0 18px 10px; }
-  .msearch { margin: 0 16px 10px; }
-  .fchips { padding: 0 16px 8px; }
-  .mfoot { padding: 10px 16px 14px; }
-  /* the room column centers in what the panel leaves */
-  body.screen-open.panel-side-right .app { transform: translateX(calc(-0.5 * min(380px, 36vw))); transition: transform .26s var(--ease); }
-  body.screen-open.panel-side-left  .app { transform: translateX(calc(0.5 * min(380px, 36vw))); transition: transform .26s var(--ease); }
+  body.panel-open.panel-side-right .app { transform:translateX(calc(-0.5 * var(--pw))); transition:transform .26s var(--ease); }
+  body.panel-open.panel-side-left  .app { transform:translateX(calc(0.5 * var(--pw))); transition:transform .26s var(--ease); }
 }
 
 /* the tab that brings the panel back after he hides it */
-.panelTab { display: none; }
-@media (min-width: 1024px) and (orientation: landscape) {
-  .panelTab {
-    display: flex; align-items: center; justify-content: center;
-    position: fixed; top: 50%; margin-top: -42px; width: 34px; height: 84px;
-    z-index: 40; padding: 0; border: 1px solid var(--line-2); background: var(--surface);
-    color: var(--text-2); box-shadow: var(--shadow-md); cursor: pointer;
-  }
-  .panelTab svg { width: 19px; height: 19px; }
-  .panelTab.side-right { right: 0; border-right: 0; border-radius: 14px 0 0 14px; }
-  .panelTab.side-left  { left: 0;  border-left: 0;  border-radius: 0 14px 14px 0; }
-  .sv-head .panelctl { width: 34px; height: 34px; }
-  .sv-head .panelctl svg { width: 18px; height: 18px; }
-  body.panel-side-right .panelctl.hide svg { transform: scaleX(-1); }
+.panelTab{
+  display:flex; align-items:center; justify-content:center; position:fixed; top:50%; margin-top:-38px;
+  width:30px; height:76px; z-index:40; padding:0; border:1px solid var(--line-2);
+  background:var(--surface); color:var(--text-2); box-shadow:var(--shadow-md); cursor:pointer;
 }
+.panelTab svg{ width:18px; height:18px; }
+.panelTab.side-right{ right:0; border-right:0; border-radius:12px 0 0 12px; }
+.panelTab.side-left{ left:0; border-left:0; border-radius:0 12px 12px 0; }

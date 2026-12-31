@@ -544,9 +544,6 @@ function renderStrip() {
     more.onclick = openMembers;
     dom.strip.appendChild(more);
   }
-  const all = el('button', 'chip add', 'الأعضاء');
-  all.onclick = openMembers;
-  dom.strip.appendChild(all);
 }
 
 /* ---------- messages ---------- */
@@ -1751,7 +1748,10 @@ function wire() {
   $('#btnMembers').innerHTML = ICON.users;
   $('#btnSettings').innerHTML = ICON.gear;
   $('#sheetClose').innerHTML = ICON.close;
-  $('#btnMembers').onclick = openMembers;
+  $('#btnMembers').onclick = () => {
+    if (document.querySelector('.panelview.in')) closeScreen();
+    else openMembers();
+  };
   $('#btnSettings').onclick = openSettings;
   $('#btnPlus').innerHTML = ICON.plus;
   $('#btnPlus').onclick = openAttach;
@@ -1796,12 +1796,8 @@ async function boot() {
   applyPanelSide();
   renderPanelTab();
   window.addEventListener('resize', () => {
-    if (state.panel?.hidden && !LANDSCAPE_PANEL()) { state.panel.hidden = false; save(); }
+    applyPanelWidth();
     renderPanelTab();
-    if (document.querySelector('.screenview')) {
-      const h = document.querySelector('.screenview .sv-head');
-      if (h && !h.querySelector('.panelctl')) panelControls(h);
-    }
   });
   renderAttachBar();
   renderTyping();
@@ -1908,19 +1904,40 @@ function openScreen(title, node, onClose) {
 }
 
 function closeScreen() {
-  const old = document.querySelector('.screenview');
+  const old = document.querySelector('.screenview, .panelview');
   if (!old) return;
   old.classList.remove('in');
-  if (!document.querySelector('.screenview.in')) document.body.classList.remove('screen-open');
+  if (!document.querySelector('.screenview.in, .panelview.in')) {
+    document.body.classList.remove('screen-open');
+    document.body.classList.remove('panel-open');
+  }
   setTimeout(() => old.remove(), 220);
 }
 
-const LANDSCAPE_PANEL = () => window.matchMedia('(min-width: 1024px) and (orientation: landscape)').matches;
+function LANDSCAPE_PANEL() { return window.matchMedia('(min-width: 1024px) and (orientation: landscape)').matches; }
+function PHONE() { return window.matchMedia('(max-width: 699px)').matches; }
+
+function panelBounds() {
+  const vw = window.innerWidth;
+  if (PHONE()) return { min: 260, max: Math.round(vw * 0.92), def: Math.round(vw * 0.86) };
+  return { min: 320, max: Math.round(Math.min(380, vw * 0.36)), def: Math.round(Math.min(380, vw * 0.36)) };
+}
+
+function panelWidth() {
+  const b = panelBounds();
+  const w = Number(state.panel?.w) || b.def;
+  return Math.max(b.min, Math.min(b.max, w));
+}
+
+function applyPanelWidth() {
+  document.body.style.setProperty('--pw', panelWidth() + 'px');
+}
 
 function applyPanelSide() {
   const side = state.panel?.side === 'left' ? 'left' : 'right';
   document.body.classList.toggle('panel-side-left', side === 'left');
   document.body.classList.toggle('panel-side-right', side === 'right');
+  applyPanelWidth();
   const tab = document.querySelector('.panelTab');
   if (tab) { tab.classList.toggle('side-left', side === 'left'); tab.classList.toggle('side-right', side === 'right'); }
 }
@@ -1928,7 +1945,7 @@ function applyPanelSide() {
 function renderPanelTab() {
   const old = document.querySelector('.panelTab');
   if (old) old.remove();
-  if (!state.panel?.hidden || !LANDSCAPE_PANEL()) return;
+  if (!state.panel?.hidden) return;
   const tab = el('button', 'panelTab side-' + (state.panel.side === 'left' ? 'left' : 'right'));
   tab.innerHTML = ICON.users;
   tab.title = 'رجّع الأعضاء';
@@ -1939,7 +1956,6 @@ function renderPanelTab() {
 }
 
 function panelControls(head) {
-  if (!LANDSCAPE_PANEL()) return;
   const side = el('button', 'icon-btn ghost panelctl');
   side.innerHTML = ICON.panelSide;
   side.title = 'اللوحة على الناحية التانية';
@@ -1960,6 +1976,59 @@ function panelControls(head) {
     renderPanelTab();
   };
   head.append(side, hide);
+}
+
+/* the panel: docked beside the chat on tablets, sliding over it on phones */
+function openPanel(title, node) {
+  closeScreen();
+  const wrap = el('div', 'panelview');
+  const head = el('div', 'sv-head');
+  const back = el('button', 'icon-btn ghost');
+  back.innerHTML = ICON.chevron;
+  back.setAttribute('aria-label', 'اقفل اللوحة');
+  back.onclick = () => closeScreen();
+  const h = el('div', 'grow');
+  h.appendChild(el('h2', null, esc(title)));
+  head.append(back, h);
+  panelControls(head);
+  const grip = el('div', 'pgrip');
+  grip.setAttribute('role', 'separator');
+  grip.setAttribute('aria-label', 'اسحب لتغيير عرض اللوحة');
+  wrap.append(head, node, grip);
+  document.body.appendChild(wrap);
+  document.body.classList.add('panel-open');
+  applyPanelWidth();
+  applyPanelSide();
+  requestAnimationFrame(() => wrap.classList.add('in'));
+
+  let startX = 0, startW = 0, dragging = false;
+  const move = (e) => {
+    if (!dragging) return;
+    const x = e.touches ? e.touches[0].clientX : e.clientX;
+    const b = panelBounds();
+    const raw = state.panel.side === 'left' ? x : window.innerWidth - x;
+    const w = Math.max(b.min, Math.min(b.max, raw));
+    document.body.style.setProperty('--pw', w + 'px');
+    e.preventDefault();
+  };
+  const up = () => {
+    if (!dragging) return;
+    dragging = false;
+    const w = parseInt(getComputedStyle(document.body).getPropertyValue('--pw'), 10);
+    state.panel.w = w;
+    save();
+    wrap.classList.remove('dragging');
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+  };
+  grip.addEventListener('pointerdown', (e) => {
+    dragging = true; startX = e.clientX; startW = panelWidth();
+    wrap.classList.add('dragging');
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
+  return wrap;
 }
 
 function openMembers() {
@@ -2097,10 +2166,7 @@ function openMembers() {
   paintChips();
   paint();
   if (state.panel?.hidden) { state.panel.hidden = false; save(); }
-  openScreen('الأعضاء', box);
-  const head2 = document.querySelector('.screenview .sv-head');
-  if (head2) panelControls(head2);
-  applyPanelSide();
+  openPanel('الأعضاء', box);
 }
 
 /* ----- edit member ----- */
