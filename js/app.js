@@ -469,7 +469,7 @@ function scrollToBottom(smooth = true) {
 /* ---------- memory: room topic summary + per-member self log ---------- */
 const RECENT_CHARS = 900;
 const ANCHOR_COUNT = 4;
-const STOP = new Set(['في','من','على','عن','ان','إن','انا','أنا','احنا','إحنا','هو','هي','ده','دي','كده','ايه','إيه','يعني','بس','مع','كان','كانت','مش','لا','أيوه','ايوه','طب','طيب','لو','عشان','علشان','كل','حاجة','حاجه','الكلام','كلام','حول','بعد','قبل','دلوقتي','اللي','اللي','اللى','علي','ليه','فيه','فيها','منه','عليه','اكون','أكون','يبقى','بقى','بقي']);
+const STOP = new Set(['في','من','على','عن','ان','إن','انا','أنا','احنا','إحنا','هو','هي','ده','دي','كده','ايه','إيه','يعني','بس','مع','كان','كانت','مش','لا','أيوه','ايوه','طب','طيب','لو','عشان','علشان','كل','حاجة','حاجه','الكلام','كلام','حول','بعد','قبل','دلوقتي','اللي','اللي','اللى','علي','ليه','فيه','فيها','منه','عليه','اكون','أكون','يبقى','بقى','بقي','رقم','كلام','ملاحظة','حاجات','تاني','تانية','أول','تالت','حول']);
 
 function lineOf(m) {
   const who = m.role === 'user'
@@ -804,9 +804,11 @@ async function ensureModel(member) {
   try {
     const list = await liveModels(member.provider);
     if (!list || !list.length) return;
+    const ok = list.filter((x) => x.chat !== false && !x.paid);
+    if (!ok.length) return;
     if (!list.some((x) => x.id === member.model)) {
       const old = member.model;
-      member.model = list[0].id;
+      member.model = ok[0].id;
       save();
       pushNotice(`موديل ${member.name} اتغيّر`, `${old} مش متاح على حسابك — بقى ${member.model}.`);
     }
@@ -873,8 +875,9 @@ async function modelFallback(member, res, attempt) {
   let list = [];
   try { list = await liveModels(member.provider, true); } catch { return null; }
   if (!list.length) return null;
-  const pool = member.provider === 'openrouter' ? list.filter((x) => x.free !== false) : list;
-  const usable = pool.length ? pool : list;
+  const ok = list.filter((x) => x.chat !== false && !x.paid);
+  const pool = member.provider === 'openrouter' ? ok.filter((x) => x.free !== false) : ok;
+  const usable = pool.length ? pool : ok;
   const next = usable.find((x) => x.id !== member.model);
   return next ? next.id : null;
 }
