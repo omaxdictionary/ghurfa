@@ -144,7 +144,26 @@ Deno.serve(async (req) => {
   try {
     // the key comes from the room, not from a function secret: he typed it once in the
     // room's settings and it landed in private.room_keys. The env var is only a fallback.
-    const cfgRows = await sql`select provider, model from private.leader_config where id = 1`;
+    const cfgRows = await sql`select provider, model, auto_reply, grace_seconds from private.leader_config where id = 1`;
+    // the assistant can hold the room alone and answer in its own words; while it does,
+    // the model keeps quiet instead of talking over it
+    if (cfgRows[0] && cfgRows[0].auto_reply === false) return json({ skip: true, reason: 'auto reply off' });
+    // one answer per message, whoever gives it. The assistant writes in its own words in
+    // about a second, and a model asked straight away always beats it - so give the
+    // assistant a short window to speak first, then look again before the model opens its mouth.
+    const alreadyAnswered = async () => {
+      const rows = await sql`select 1 from public.messages
+        where room_id = ${room} and author_role = 'leader'
+          and created_at > (select created_at from public.messages where id = ${message_id})
+        limit 1`;
+      return rows.length > 0;
+    };
+    if (await alreadyAnswered()) return json({ skip: true, reason: 'already answered' });
+    const grace = Math.max(0, Math.min(20, Number((cfgRows[0] && cfgRows[0].grace_seconds) ?? 0)));
+    if (grace > 0) {
+      await new Promise((r) => setTimeout(r, grace * 1000));
+      if (await alreadyAnswered()) return json({ skip: true, reason: 'answered in the grace window' });
+    }
     const provider = String((cfgRows[0] && cfgRows[0].provider) || LEADER_PROVIDER || 'groq');
     const model = String((cfgRows[0] && cfgRows[0].model) || LEADER_MODEL || '');
     const keyRows = await sql`select api_key from private.room_keys
