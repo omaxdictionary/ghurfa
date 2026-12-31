@@ -1866,6 +1866,7 @@ function openSheet(title, node) {
   dom.sheetBody.appendChild(node);
   dom.scrim.hidden = false;
   dom.sheet.hidden = false;
+  document.body.classList.add('sheet-open');
   requestAnimationFrame(() => {
     dom.scrim.classList.add('in');
     dom.sheet.classList.add('in');
@@ -1880,6 +1881,7 @@ function closeSheet() {
     if (sheetOpenedAt !== openedAt) return;
     dom.scrim.hidden = true;
     dom.sheet.hidden = true;
+    document.body.classList.remove('sheet-open');
     dom.sheetBody.innerHTML = '';
   }, 280);
 }
