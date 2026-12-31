@@ -392,6 +392,7 @@ html[data-theme="light"] .logo { background: linear-gradient(160deg, #ffffff, #E
   padding-bottom: env(safe-area-inset-bottom);
 }
 .sheet.in { transform: none; }
+.sheet[hidden] { display: none; }
 .sheet-head { flex: none; padding: 8px 18px 0; }
 .grab { width: 38px; height: 4px; border-radius: 99px; background: var(--line-2); margin: 0 auto 10px; }
 .sheet-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; }
