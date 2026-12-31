@@ -8,7 +8,7 @@ import {
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage, effortOf } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 import { putBlob, getBlob, prepareImage, blobToDataUrl, readText, isTextFile, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from './files.js';
-import { saveKeysToRoom, postUserMessage } from './supabase-room.js';
+import { saveKeysToRoom, postUserMessage, readTasks } from './supabase-room.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -39,6 +39,7 @@ const ICON = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.7l1.2-2h7.2l1.2 2h1.7A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-6 6"/></svg>',
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg>',
+  board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2.6"/><path d="M8.5 9h7"/><path d="M8.5 13h7"/><path d="M8.5 17h4"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   panelSide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.6"/><path d="M14.5 4v16"/><path d="M8.5 9.5L11 12l-2.5 2.5"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
@@ -2096,6 +2097,20 @@ function wire() {
   $('#btnMembers').innerHTML = ICON.users;
   $('#btnSettings').innerHTML = ICON.gear;
   $('#sheetClose').innerHTML = ICON.close;
+  const bb = $('#btnBoard');
+  if (bb) {
+    bb.innerHTML = ICON.board;
+    bb.onclick = () => {
+      const pv = document.querySelector('.panelview.in');
+      if (pv && pv.dataset.kind === 'board') { closeScreen(); return; }
+      if (pv) closeScreen();
+      const stop = openBoard();
+      // the board stops reading the room when its panel closes
+      const watch = setInterval(() => {
+        if (!document.querySelector('.panelview.in')) { clearInterval(watch); if (stop) stop(); }
+      }, 800);
+    };
+  }
   $('#btnMembers').onclick = () => {
     if (document.querySelector('.panelview.in')) closeScreen();
     else openMembers();
@@ -2458,6 +2473,7 @@ function openPanel(title, node, opts) {
   opts = opts || {};
   closeScreen();
   const wrap = el('div', 'panelview');
+  if (opts.kind) wrap.dataset.kind = String(opts.kind);
   const head = el('div', 'sv-head');
   const back = el('button', 'icon-btn ghost');
   back.innerHTML = ICON.chevron;
@@ -2511,6 +2527,99 @@ function openPanel(title, node, opts) {
     e.preventDefault();
   });
   return wrap;
+}
+
+/* ---------- شغل الغرفة: the board ---------- */
+// A task's state is never drawn from a guess: it is the row the room holds, with the owner's
+// name, the moment it moved, what came back, and the provider's own words when it failed.
+const TASK_STATE = {
+  assigned: { t: 'اتسندت', cls: '' },
+  working: { t: 'بتشتغل', cls: '' },
+  done: { t: 'خلصت', cls: 'ok' },
+  review: { t: 'محتاج مراجعة', cls: 'warn' },
+  approved: { t: 'متوافق عليها', cls: 'ok' },
+  rejected: { t: 'مرفوضة', cls: 'bad' },
+  failed: { t: 'فشلت', cls: 'bad' }
+};
+
+function taskDot(t) {
+  const m = state.members.find((x) => x.name.trim() === String(t.owner_name || '').trim());
+  if (m) return dotFor(m);
+  const d = el('span', 'mdot idle');
+  d.title = 'العضو مش في الغرفة دلوقتي';
+  return d;
+}
+
+function boardRow(t) {
+  const st = TASK_STATE[t.status] || { t: t.status, cls: '' };
+  const row = el('div', 'btask');
+  const top = el('div', 'brow');
+  top.appendChild(taskDot(t));
+  top.appendChild(el('span', 'bwho', esc(t.owner_name || 'من غير صاحب')));
+  top.appendChild(el('span', 'bpill ' + st.cls, esc(st.t)));
+  row.appendChild(top);
+  row.appendChild(el('div', 'bttl', esc(t.title || '')));
+  if (t.brief) row.appendChild(el('div', 'bbrief', esc(t.brief)));
+  if (t.result) row.appendChild(el('div', 'bout', esc(t.result)));
+  if (t.status === 'failed') {
+    const f = el('div', 'bfail', esc([t.error, t.provider_msg].filter(Boolean).join(' — ') || 'فشلت من غير سبب مسجل'));
+    row.appendChild(f);
+  }
+  if (t.note && t.status !== 'done' && t.status !== 'approved') row.appendChild(el('div', 'bnote', 'تصحيح: ' + esc(t.note)));
+  const bits = [];
+  if (t.created_at) bits.push('اتسندت ' + clockOf(Date.parse(t.created_at)));
+  if (t.finished_at) bits.push('رجعت ' + clockOf(Date.parse(t.finished_at)));
+  if (t.tokens) bits.push(t.tokens + ' توكن');
+  if (t.attempt > 1) bits.push('محاولة ' + t.attempt);
+  if (bits.length) row.appendChild(el('div', 'bmeta', esc(bits.join(' · '))));
+  return row;
+}
+
+function openBoard() {
+  const box = el('div');
+  const head = el('div');
+  const counts = el('div', 'bsum');
+  const list = el('div', 'bcard');
+  const hint = el('div', 'hintline');
+  head.appendChild(counts);
+  box.append(head, list, hint);
+  openPanel('شغل الغرفة', box, { kind: 'board' });
+  let alive = true;
+  const paint = (tasks) => {
+    counts.innerHTML = '';
+    list.innerHTML = '';
+    if (!tasks.length) {
+      list.appendChild(el('div', 'dlgempty', 'مفيش شغل لسه. القائد بيسند المهام من بره، وهي بتبان هنا فورًا.'));
+      hint.textContent = 'المهام بتتنفذ والغرفة مفتوحة.';
+      return;
+    }
+    const tally = {};
+    for (const t of tasks) tally[t.status] = (tally[t.status] || 0) + 1;
+    for (const k of ['assigned', 'working', 'review', 'done', 'failed']) {
+      if (!tally[k]) continue;
+      const st = TASK_STATE[k] || { t: k, cls: '' };
+      counts.appendChild(el('span', 'spill ' + st.cls, esc(st.t + ' ' + tally[k])));
+    }
+    const goal = tasks.map((t) => t.goal).filter(Boolean).pop();
+    if (goal) {
+      const g = el('div', 'bgoal');
+      g.appendChild(el('div', 'blbl', 'المهمة الكبيرة'));
+      g.appendChild(el('div', 'btxt', esc(goal)));
+      list.appendChild(g);
+    }
+    for (const t of tasks) list.appendChild(boardRow(t));
+    const open = tasks.filter((t) => t.status === 'assigned' || t.status === 'working').length;
+    hint.textContent = open ? open + ' مهمة لسه بتتنفذ والغرفة مفتوحة.' : 'مفيش حاجة شغالة دلوقتي.';
+  };
+  const tick = async () => {
+    if (!alive) return;
+    try { paint(await readTasks()); }
+    catch { hint.textContent = 'مش قادر أقرا اللوحة دلوقتي — الغرفة شغالة عادي.'; }
+  };
+  tick();
+  const iv = setInterval(tick, 3000);
+  const stop = () => { alive = false; clearInterval(iv); };
+  return stop;
 }
 
 function openMembers() {

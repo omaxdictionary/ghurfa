@@ -1312,3 +1312,31 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .msgcopy:hover{opacity:1;background:color-mix(in srgb, var(--text-3) 14%, transparent)}
 .msgcopy.done{opacity:1;color:#2FBF87}
 @media (hover:none){.msgcopy{opacity:.8}}
+
+/* شغل الغرفة: the board */
+.bsum{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px}
+.spill{font-size:11px;padding:4px 9px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--text-2)}
+.spill.ok{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,transparent);color:var(--accent)}
+.spill.warn{background:rgba(226,171,80,.13);border-color:rgba(226,171,80,.35);color:#E2AB50}
+.spill.bad{background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 30%,transparent);color:var(--danger)}
+.bcard{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.bgoal{padding:13px 14px;border-bottom:1px solid var(--line)}
+.blbl{font-size:11px;color:var(--text-3);margin-bottom:4px}
+.btxt{font-size:13.5px;font-weight:600;line-height:1.55}
+.btask{padding:12px 14px;border-bottom:1px solid var(--line)}
+.btask:last-child{border-bottom:0}
+.brow{display:flex;align-items:center;gap:8px}
+.bwho{font-size:12.5px;font-weight:600}
+.bpill{font-size:10.5px;padding:3px 8px;border-radius:999px;margin-inline-start:auto;
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text-2)}
+.bpill.ok{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,transparent);color:var(--accent)}
+.bpill.warn{background:rgba(226,171,80,.13);border-color:rgba(226,171,80,.35);color:#E2AB50}
+.bpill.bad{background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 30%,transparent);color:var(--danger)}
+.bttl{font-size:13px;font-weight:600;margin-top:7px;line-height:1.5}
+.bbrief{font-size:11.5px;color:var(--text-3);margin-top:3px;line-height:1.6}
+.bout{margin-top:8px;padding:9px 10px;border-radius:11px;background:var(--surface-2);border:1px solid var(--line);
+  font-size:12px;line-height:1.7;color:var(--text-2);max-height:96px;overflow:hidden;white-space:pre-wrap}
+.bfail{margin-top:8px;padding:8px 10px;border-radius:11px;background:var(--danger-soft);
+  border:1px solid color-mix(in srgb,var(--danger) 28%,transparent);font-size:11.5px;color:var(--danger);line-height:1.6}
+.bnote{margin-top:8px;font-size:11.5px;color:var(--warn);line-height:1.6}
+.bmeta{font-size:10.5px;color:var(--text-3);margin-top:7px}

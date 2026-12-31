@@ -37,3 +37,13 @@ export async function postUserMessage(body, name) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return true;
 }
+
+// the board: every task with its owner, its status and what it produced
+export async function readTasks() {
+  const res = await fetch(SUPABASE_URL + '/rest/v1/tasks?select=*&order=created_at.asc&limit=100', {
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY },
+    cache: 'no-store'
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
