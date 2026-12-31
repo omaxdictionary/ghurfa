@@ -1,5 +1,6 @@
 // ===== الغرفة: state + storage (everything stays on this device) =====
 const KEY = 'ghurfa.state.v1';
+const ROOM = 'main';
 
 export const COLORS = [
   '#5B8DEF', '#2FBF87', '#E2AB50', '#B98CF0',
@@ -68,6 +69,7 @@ function seed() {
     models: {},
     verified: {},
     memory: {},
+    roomId: ROOM,
     room: { anchors: [], topics: [], recent: '', at: 0, manual: { anchors: [], topics: [] }, hide: [] },
     memoryOn: true,
     tone: 50,
@@ -128,6 +130,7 @@ function load() {
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
     s.panel = s.panel || { side: 'left', hidden: false };
+    if (!s.roomId) s.roomId = ROOM;
     // older builds wrote notices into the transcript; they are not messages
     if (Array.isArray(s.messages)) {
       const kept = s.messages.filter((m) => m && m.role !== 'notice');

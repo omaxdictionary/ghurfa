@@ -124,7 +124,7 @@ import postgres from 'npm:postgres@3.4.5';
 const DB_URL = Deno.env.get('SUPABASE_DB_URL') || '';
 const LEADER_KEY = Deno.env.get('LEADER_KEY') || '';
 const LEADER_MODEL = Deno.env.get('LEADER_MODEL') || '';
-const LEADER_PROVIDER = Deno.env.get('LEADER_PROVIDER') || 'gemini';
+const LEADER_PROVIDER = Deno.env.get('LEADER_PROVIDER') || 'groq';
 const SHARED = Deno.env.get('LEADER_SECRET') || '';
 
 Deno.serve(async (req) => {
@@ -138,14 +138,24 @@ Deno.serve(async (req) => {
 
   const sql = postgres(DB_URL, { prepare: false, max: 1, idle_timeout: 5 });
   try {
-    if (!LEADER_KEY) {
-      await sql`update public.members set state = 'error', error = 'مفيش مفتاح للقائد لسه', last_at = now() where id = 'leader'`;
-      return json({ ok: false, error: 'no leader key yet', wrote: 'state' });
+    // the key comes from the room, not from a function secret: he typed it once in the
+    // room's settings and it landed in private.room_keys. The env var is only a fallback.
+    const cfgRows = await sql`select provider, model from private.leader_config where id = 1`;
+    const provider = String((cfgRows[0] && cfgRows[0].provider) || LEADER_PROVIDER || 'groq');
+    const model = String((cfgRows[0] && cfgRows[0].model) || LEADER_MODEL || '');
+    const keyRows = await sql`select api_key from private.room_keys
+      where room_id = ${room} and provider = ${provider}
+      order by case when slot = 'main' then 0 else 1 end, slot
+      limit 1`;
+    const key = String((keyRows[0] && keyRows[0].api_key) || LEADER_KEY || '');
+    if (!key) {
+      await sql`update public.members set state = 'error', error = ${'مفيش مفتاح لسه — حطه في الإعدادات › المفاتيح'}, last_at = now() where id = 'leader'`;
+      return json({ ok: false, error: 'no key in the room yet', wrote: 'state', provider });
     }
     const recent = await sql`select author_role, author_name, body from public.messages
       where room_id = ${room} order by created_at desc limit 14`;
     const reply = await leaderReply({
-      provider: LEADER_PROVIDER, key: LEADER_KEY, model: LEADER_MODEL,
+      provider, key, model,
       text: body, recent: recent.map((r: any) => ({ role: r.author_role === 'user' ? 'user' : 'member', name: r.author_name, text: r.body })),
       room: 'الغرفة'
     });

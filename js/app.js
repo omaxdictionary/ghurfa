@@ -8,6 +8,7 @@ import {
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage, effortOf } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 import { putBlob, getBlob, prepareImage, blobToDataUrl, readText, isTextFile, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from './files.js';
+import { saveKeysToRoom, postUserMessage } from './supabase-room.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -540,7 +541,7 @@ function renderStrip() {
   for (const m of shown) {
     const chip = el('button', 'chip' + (m.muted ? ' muted' : ' on'));
     chip.style.setProperty('--c', m.color);
-    chip.append(avatar(m), el('span', null, esc(m.name)));
+    chip.append(avatar(m), dotFor(m), el('span', null, esc(m.name)));
     if (m.role === 'moderator') chip.append(el('span', 'tag', 'مشرف'));
     chip.onclick = () => openEditMember(m.id);
     dom.strip.appendChild(chip);
@@ -588,6 +589,7 @@ function msgNode(m) {
   const body = el('div', 'body');
   const head = el('div', 'head');
   const name = el('span', 'name', esc(mine ? (state.owner.name || 'أنت') : (member ? member.name : m.name || 'عضو')));
+  if (!mine) head.appendChild(dotFor(member));
   head.appendChild(name);
   if (member && member.acctId && m.model) head.appendChild(el('span', 'tag accttag', prettyModelName(m.model)));
   if (member && member.role === 'moderator') head.appendChild(el('span', 'tag', 'مشرف'));
@@ -752,6 +754,15 @@ function renderMessages() {
     }
     if (m.role === 'notice') continue;
       dom.messages.appendChild(msgNode(m));
+  }
+  const ls = state.leaderState;
+  if (ls && ls.ok === false && ls.error) {
+    const line = el('div', 'leaderline');
+    line.appendChild(el('span', null, esc(String(ls.error).slice(0, 300))));
+    line.appendChild(el('b', null, 'شيل'));
+    line.title = 'القائد مالوش رد — السطر ده بيتشال لما تدوس عليه';
+    line.onclick = () => { state.leaderState = null; renderMessages(); };
+    dom.messages.appendChild(line);
   }
   if (atBottom) scrollToBottom(false);
 }
@@ -1394,7 +1405,8 @@ function openAccountsDialog() {
       const card = el('div', 'acctcard');
       const top = el('div', 'row between');
       const who = el('div', 'grow');
-      who.innerHTML = `<div class="an">${esc(m.name)}</div><div class="ae">${esc((m.acct && m.acct.email) || 'من غير إيميل معروف')}</div>`;
+      const acctDot = dotInfo(m);
+      who.innerHTML = `<div class="an"><span class="mdot ${acctDot.cls}" title="${esc(acctDot.why)}"></span>${esc(m.name)}</div><div class="ae">${esc((m.acct && m.acct.email) || 'من غير إيميل معروف')}</div>`;
       top.appendChild(who);
       const rm = el('button', 'acctrm', '×');
       rm.setAttribute('aria-label', 'شيل الحساب');
@@ -1538,6 +1550,7 @@ async function ensureModel(member) {
 }
 
 async function attemptReply(member, model, ctx, key, provider, account) {
+  const startedAt = Date.now();
   const pid = provider || member.provider;
   const acctId = account || null;
   const msg = addMessage({
@@ -1597,6 +1610,8 @@ async function attemptReply(member, model, ctx, key, provider, account) {
     setLimit(pid + ':' + model, { blocked: null });
     if (meta.rate) setLimit(pid + ':' + model, { rate: meta.rate });
     if (member.role === 'moderator') applyModeration(msg, member);
+    // the dot beside a name is this line: what that model itself did last time
+    member.last = { at: Date.now(), ok: true, ms: Date.now() - startedAt, model, provider: pid };
     save();
     patchStreaming(msg);
     renderMessages();
@@ -1629,6 +1644,11 @@ async function attemptReply(member, model, ctx, key, provider, account) {
     msg.status = 'error';
     msg.error = timedOut ? 'المزود مش بيرد — استنيت 20 ثانية ووقفت.' : friendlyError(e);
     msg.text = '';
+    member.last = {
+      at: Date.now(), ok: false, ms: Date.now() - startedAt,
+      error: msg.error, status: code || null,
+      kind: timedOut ? 'timeout' : (kind || null), model, provider: pid
+    };
     save();
     renderMessages();
     return { ok: false, msgId: msg.id, status: e && e.status, error: msg.error, kind: timedOut ? 'timeout' : (e && e.kind) };
@@ -1866,6 +1886,9 @@ async function sendUser() {
     }
   }
   const msg = addMessage({ role: 'user', text: body, replyTo: quoted || null, file });
+  postUserMessage(body, (state.owner && state.owner.name) || 'عمر').catch(() => {
+    // no network: the room still works on the device, and the leader gets the next one
+  });
   pendingReply = null;
   renderReplyBar();
   dom.input.value = '';
@@ -2146,9 +2169,11 @@ async function boot() {
           scrollToBottom();
         },
         onState: (st) => {
+          // the leader's state is live, not stored: it is read again on every load, and
+          // writing it here would fight anything else touching the saved room
+          const was = JSON.stringify(state.leaderState || null);
           state.leaderState = st;
-          save();
-          renderAll();
+          if (JSON.stringify(st) !== was) renderAll();
         }
       }))
       .catch(() => { /* no backend yet: the room behaves as before */ });
@@ -2246,6 +2271,43 @@ function providerBadge(m) {
 }
 
 /* ----- members list: one screen, sorted the way he asked ----- */
+// A dot is never a guess: green is a model that answered last time, yellow is a model
+// that answered but crawled or was told to slow down, red is a model that failed, and
+// grey is a model that has not tried yet. The tooltip carries the evidence itself.
+const SLOW_MS = 12000;
+function dotInfo(member) {
+  if (!member) {
+    // the leader speaks from the server, so its own state is what it reported there
+    const ls = state.leaderState;
+    if (!ls) return { cls: 'idle', why: 'لسه ما ردّش' };
+    if (ls.ok) return { cls: 'ok', why: 'آخر رد من السيرفر' + (ls.at ? ' · ' + clockOf(Date.parse(ls.at)) : '') + (ls.model ? ' · ' + ls.model : '') };
+    return { cls: 'bad', why: 'آخر محاولة فشلت · ' + (ls.error || 'من غير سبب') };
+  }
+  const l = member.last;
+  if (!l) {
+    const st = memberState(member);
+    if (st.cls === 'bad') return { cls: 'bad', why: st.text + ' — لسه ما حاولش' };
+    if (member.muted) return { cls: 'idle', why: 'مكتوم — مش بيرد' };
+    return { cls: 'idle', why: 'لسه ما ردّش ولا مرة' };
+  }
+  const ago = clockOf(l.at);
+  if (l.ok) {
+    const slow = l.ms >= SLOW_MS;
+    return { cls: slow ? 'warn' : 'ok', why: `آخر رد ${ago} · ${(l.ms / 1000).toFixed(1)} ثانية` + (slow ? ' — بطيء' : '') };
+  }
+  const soft = l.status === 429 || l.status === 503 || l.status === 529 || l.kind === 'timeout'
+    || /rate|overload|busy|too many|timeout|slow|مش بيرد/i.test(String(l.error || ''));
+  return { cls: soft ? 'warn' : 'bad', why: `آخر محاولة ${ago} · ${l.error || 'فشلت'}` };
+}
+
+function dotFor(member) {
+  const d = dotInfo(member);
+  const s = el('span', 'mdot ' + d.cls);
+  s.title = d.why;
+  s.setAttribute('aria-label', d.why);
+  return s;
+}
+
 function memberState(m) {
   if (m.acct) {
     const a = m.acct;
@@ -2495,7 +2557,8 @@ function openMembers() {
     const srcLine = srcs.length > 1
       ? srcs.map((p) => PROVIDERS[p]?.short || p).join(' + ')
       : (PROVIDERS[m.provider]?.short || m.provider);
-    mid.innerHTML = `<div class="nm">${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}${m.effort ? ` <span class="eff">جهد ${esc(m.effort)}</span>` : ''}${m.acctId ? ' <span class="acct">حساب Claude</span>' : ''}</div>
+    const dd = dotInfo(m);
+    mid.innerHTML = `<div class="nm"><span class="mdot ${dd.cls}" title="${esc(dd.why)}"></span>${esc(m.name)}${srcs.length > 1 ? ` <span class="pool">${srcs.length} مفاتيح</span>` : ''}${m.effort ? ` <span class="eff">جهد ${esc(m.effort)}</span>` : ''}${m.acctId ? ' <span class="acct">حساب Claude</span>' : ''}</div>
       <div class="pv">${esc(srcLine)} · ${esc(m.model || 'بيقرا موديلات الحساب…')}</div>
       <div class="st ${st.cls}"><span class="dot"></span>${esc(st.text)}</div>`;
     const lim = m.acct ? acctLimit(m.acct) : null;
@@ -3866,9 +3929,20 @@ function openSettings(focusProvider) {
     box.appendChild(accCard);
   }
 
+  // one place a key is entered: what he types here goes to the room's own database too
+  function pushKeys(pid) {
+    state.keyRoom = state.keyRoom || {};
+    state.keyRoom[pid] = 'saving';
+    save(true);
+    const all = [state.keys[pid], ...(state.spares[pid] || [])].filter((k) => k && String(k).trim());
+    saveKeysToRoom(pid, all)
+      .then(() => { state.keyRoom[pid] = 'ok'; save(true); openSettings(pid); })
+      .catch((e) => { state.keyRoom[pid] = 'err:' + String((e && e.message) || e); save(true); openSettings(pid); });
+  }
+
   const keysCard = el('div', 'card');
   keysCard.appendChild(el('h3', null, 'المفاتيح'));
-  keysCard.appendChild(el('p', null, 'بتتحفظ على الجهاز ده بس (localStorage)، ومش بتتبعت لأي مكان غير الـ API بتاع المزوّد نفسه. مفيش سيرفر في النص.'));
+  keysCard.appendChild(el('p', null, 'المفتاح بيتحفظ في الغرفة نفسها كمان، في جدول خاص مفيش حاجة تقدر تقراه من المتصفح — القائد هو اللي بيقرا مفتاحه من هناك، فمش محتاج تحطه في أي مكان تاني. على الجهاز بيفضل نسخة عشان الأعضاء يردوا من غير نت.'));
   keysCard.style.marginBottom = '16px';
 
   for (const pid of PROVIDER_ORDER) {
@@ -3906,6 +3980,10 @@ function openSettings(focusProvider) {
         stateLine.appendChild(raw);
       }
       if (!cur.at && !has) stateLine.appendChild(el('span', 'ksub', 'محطوطش مفتاح لسه'));
+      const kr = (state.keyRoom || {})[pid];
+      if (kr === 'saving') stateLine.appendChild(el('span', 'ksub', 'بيبعت المفتاح للغرفة…'));
+      else if (kr === 'ok') stateLine.appendChild(el('span', 'ksub', 'محفوظ في الغرفة — القائد بيقراه من هناك'));
+      else if (kr && kr.indexOf('err:') === 0) stateLine.appendChild(el('span', 'kmsg', esc('مش قادر أحفظه في الغرفة: ' + kr.slice(4))));
     };
     paintState();
     wrap.appendChild(stateLine);
@@ -3927,6 +4005,7 @@ function openSettings(focusProvider) {
       save(true);
       toast(state.keys[pid] ? `مفتاح ${p.short} اتحفظ` : 'اتشال');
       if (state.keys[pid]) syncMembers([pid]).catch(() => {});
+      pushKeys(pid);
       openSettings(pid);
     };
     const testBtn = el('button', 'btn sm', 'افحص');
@@ -3978,6 +4057,7 @@ function openSettings(focusProvider) {
         rm.onclick = () => {
           state.spares[pid] = spares.filter((_, j) => j !== i);
           save(true);
+          pushKeys(pid);
           openSettings(pid);
         };
         sr.appendChild(rm);
@@ -3997,6 +4077,7 @@ function openSettings(focusProvider) {
       state.spares[pid] = [...(state.spares[pid] || []), v];
       save(true);
       toast('المفتاح الإضافي اتحفظ');
+      pushKeys(pid);
       openSettings(pid);
     };
     addRow.append(addInp, addBtn);

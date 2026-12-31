@@ -1,50 +1,66 @@
-// The leader's replies arrive the instant they are written: Firestore pushes them,
-// nothing polls. Loaded only when a room id is configured, so the app is untouched
-// until the function behind it exists.
+// The leader's replies arrive from the room's own database, and so does its state.
+// No SDK and no build step: a small read every couple of seconds against the room's REST
+// endpoint, which is the same data the leader writes. Anything already shown is skipped by
+// id, so a reply can never land twice.
+import { SUPABASE_URL, SUPABASE_KEY } from './supabase-room.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/11.0.2';
+const headers = () => ({ apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY });
 
-async function config() {
-  // Hosting serves the project's own web config on this reserved path
-  const res = await fetch('/__/firebase/init.json', { cache: 'no-store' });
-  if (!res.ok) throw new Error('مفيش إعدادات فايربيز على الاستضافة');
+async function read(path) {
+  const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { headers: headers(), cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.json();
 }
 
-export async function startLeaderLive({ room, onMessage, onState }) {
+export function startLeaderLive({ room, onMessage, onState }) {
   if (!room) return null;
-  const [{ initializeApp }, fs] = await Promise.all([
-    import(`${SDK}/firebase-app.js`),
-    import(`${SDK}/firebase-firestore.js`)
-  ]);
-  const app = initializeApp(await config());
-  const db = fs.getFirestore(app);
-  let first = true;
-  const unsub = fs.onSnapshot(
-    fs.query(fs.collection(db, 'rooms', room, 'messages'), fs.orderBy('at', 'asc'), fs.limit(200)),
-    (snap) => {
-      if (first) { first = false; return; }   // the history is the room's own, not new arrivals
-      snap.docChanges().forEach((ch) => {
-        if (ch.type !== 'added') return;
-        const d = ch.doc.data() || {};
-        if (d.author !== 'instinct') return;
+  const roomId = String(room);
+  const seen = new Set();
+  let since = new Date(Date.now() - 120000).toISOString();
+  let lastState = '';
+  let stopped = false;
+
+  async function tick() {
+    if (stopped || document.hidden) return;
+    try {
+      const rows = await read(
+        'messages?room_id=eq.' + encodeURIComponent(roomId) +
+        '&author_role=eq.leader&created_at=gt.' + encodeURIComponent(since) +
+        '&select=id,body,created_at,member_id&order=created_at.asc&limit=20'
+      );
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        if (r.created_at > since) since = r.created_at;
         onMessage({
-          id: ch.doc.id,
+          id: r.id,
           role: 'member',
-          name: d.name || 'Instinct',
-          text: d.text || '',
-          model: d.model || '',
+          name: 'Instinct',
+          text: r.body || '',
+          model: '',
           status: 'done',
-          ts: d.at && d.at.toMillis ? d.at.toMillis() : Date.now(),
-          latencyMs: d.latencyMs || null
+          ts: Date.parse(r.created_at) || Date.now(),
+          latencyMs: null
         });
-      });
-    },
-    (err) => { if (onState) onState({ ok: false, error: String(err && err.message || err) }); }
-  );
-  // the member's own state, as the function reports it
-  const unsubState = fs.onSnapshot(fs.doc(db, 'rooms', room, 'members', 'instinct'), (doc) => {
-    if (onState) onState(doc.exists() ? Object.assign({ ok: true }, doc.data()) : { ok: false, error: 'مفيش عضو Instinct لسه' });
-  }, () => {});
-  return () => { unsub(); unsubState(); };
+      }
+      const st = await read('members?id=eq.leader&select=state,error,model,last_at');
+      const row = (Array.isArray(st) && st[0]) || null;
+      const sig = JSON.stringify(row);
+      if (sig !== lastState) {
+        lastState = sig;
+        if (onState) {
+          onState(row
+            ? { ok: row.state !== 'error', error: row.error || '', model: row.model || '', at: row.last_at || '' }
+            : { ok: false, error: 'مفيش عضو Instinct لسه', model: '', at: '' });
+        }
+      }
+    } catch (e) {
+      // offline or the project is unreachable: the room keeps working, we try again next tick
+    }
+  }
+
+  tick();
+  const iv = setInterval(tick, 2500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  return () => { stopped = true; clearInterval(iv); };
 }
