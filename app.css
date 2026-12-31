@@ -1130,7 +1130,8 @@ html[data-theme="light"] .wd { animation-name: wdInLight; }
 @media (min-width: 1024px) and (orientation: landscape) {
   .app { --maxw: 700px; }
   .screenview {
-    width: 430px; max-width: 42vw;
+    /* one decided number: 380px, and never more than 36% of the screen */
+    width: 380px; max-width: 36vw;
     background: var(--bg);
     background-image: var(--bg-grad);
     background-repeat: no-repeat;
@@ -1139,15 +1140,23 @@ html[data-theme="light"] .wd { animation-name: wdInLight; }
   body.panel-side-right .screenview { inset: 0 0 0 auto; border-left: 1px solid var(--line-2); box-shadow: -18px 0 48px rgba(0,0,0,.28); }
   body.panel-side-left  .screenview { inset: 0 auto 0 0; border-right: 1px solid var(--line-2); box-shadow: 18px 0 48px rgba(0,0,0,.28); }
   .mscreen { max-width: none; }
-  .mlist { grid-template-columns: minmax(0,1fr); padding: 4px 14px 16px; }
+  /* one grid for every row: 56px rows, 36px icon tile, 12px gap, switch always inline-end */
+  .mlist { grid-template-columns: minmax(0,1fr); padding: 4px 14px 16px; row-gap: 8px; }
+  .mrow { min-height: 56px; padding: 8px 12px; gap: 12px; }
+  .mrow .mav { width: 36px; height: 36px; border-radius: 12px; }
+  .mrow .mav svg { width: 18px; height: 18px; }
+  .mrow .switch { flex: none; align-self: center; }
+  .mfam { height: 34px; padding: 14px 6px 6px; align-items: center; }
+  .fchip { height: 30px; display: inline-flex; align-items: center; }
+  .mfoot { border-top: 1px solid var(--line); }
   .sv-head { padding: 18px 16px 8px; }
   .sv-sub { padding: 0 18px 10px; }
   .msearch { margin: 0 16px 10px; }
   .fchips { padding: 0 16px 8px; }
   .mfoot { padding: 10px 16px 14px; }
   /* the room column centers in what the panel leaves */
-  body.screen-open.panel-side-right .app { transform: translateX(calc(-0.5 * min(430px, 42vw))); transition: transform .26s var(--ease); }
-  body.screen-open.panel-side-left  .app { transform: translateX(calc(0.5 * min(430px, 42vw))); transition: transform .26s var(--ease); }
+  body.screen-open.panel-side-right .app { transform: translateX(calc(-0.5 * min(380px, 36vw))); transition: transform .26s var(--ease); }
+  body.screen-open.panel-side-left  .app { transform: translateX(calc(0.5 * min(380px, 36vw))); transition: transform .26s var(--ease); }
 }
 
 /* the tab that brings the panel back after he hides it */
