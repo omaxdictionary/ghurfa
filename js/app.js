@@ -2890,7 +2890,11 @@ function openMembers() {
   const sub = el('div', 'grow');
   const stopped = state.members.filter((m) => memberState(m).cls === 'bad').length;
   const provCount = new Set(state.members.flatMap((m) => memberSources(m))).size;
-  sub.textContent = `${state.members.length} موديل من ${provCount} مزوّدين` + (stopped ? ` · ${stopped} واقفين` : '');
+  const nMem = state.members.length;
+  const memWord = nMem === 1 ? 'عضو واحد' : `${nMem} أعضاء`;
+  const provWord = provCount === 1 ? 'مزوّد واحد' : `${provCount} مزوّدين`;
+  const stopWord = stopped === 1 ? 'عضو واحد واقف' : `${stopped} أعضاء واقفين`;
+  sub.textContent = `${memWord} من ${provWord}` + (stopped ? ` · ${stopWord}` : '');
   head.append(sub, count);
   box.appendChild(head);
   box.appendChild(addMemberBtn);
