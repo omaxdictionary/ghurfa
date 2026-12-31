@@ -2337,7 +2337,22 @@ window.addEventListener('beforeinstallprompt', (e) => {
   installPrompt = e;
 });
 
+// A member is a model with a key behind it, or an account with a session behind it. A key-model
+// whose provider has no key in the room cannot answer and never will until a key is added, so it
+// is removed instead of sitting there as a dead name. Account members are never touched here.
+function pruneDeadMembers() {
+  const dead = state.members.filter((m) => !m.acctId && !m.gone && keysFor(m.provider).length === 0);
+  if (!dead.length) return 0;
+  const names = dead.map((m) => m.name);
+  state.members = state.members.filter((m) => m.acctId || keysFor(m.provider).length > 0);
+  // a member that leaves takes nothing of the transcript with it: its old messages stay as history
+  save(true);
+  console.info('removed members with no key:', names.join(', '));
+  return names.length;
+}
+
 async function boot() {
+  pruneDeadMembers();
   wire();
   renderAll();
   applyPanelSide();
