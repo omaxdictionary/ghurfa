@@ -16,12 +16,16 @@ function recentLines(recent) {
     .join('\n');
 }
 
-function buildRequest({ text, recent, room }) {
+function buildRequest({ text, recent, room, memory }) {
   const history = recentLines(recent);
   const user = history
     ? `آخر الكلام في الغرفة:\n${history}\n\nالجديد اللي محتاج ترد عليه: ${String(text || '').trim()}`
     : String(text || '').trim();
-  return { system: SYSTEM(room), user };
+  // the standing memory comes first: who he is, how he talks, what he is building, and the
+  // rules for answering him. The room's own rules sit under it, and the recent words last.
+  const mem = String(memory || '').trim();
+  const system = mem ? `${mem}\n\n---\n${SYSTEM(room)}` : SYSTEM(room);
+  return { system, user };
 }
 
 async function callGemini({ key, model, system, user, fetchImpl }) {
@@ -100,9 +104,9 @@ async function callGroq({ key, model, system, user, fetchImpl }) {
 }
 
 // one reply, or one honest error — never a silent retry loop
-async function leaderReply({ provider, key, model, text, recent, room, fetchImpl = fetch }) {
+async function leaderReply({ provider, key, model, text, recent, room, memory, fetchImpl = fetch }) {
   const started = Date.now();
-  const { system, user } = buildRequest({ text, recent, room });
+  const { system, user } = buildRequest({ text, recent, room, memory });
   let out;
   try {
     out = provider === 'anthropic'
@@ -154,10 +158,12 @@ Deno.serve(async (req) => {
     }
     const recent = await sql`select author_role, author_name, body from public.messages
       where room_id = ${room} order by created_at desc limit 14`;
+    const memRows = await sql`select body from private.leader_memory where id = 1`;
+    const memory = String((memRows[0] && memRows[0].body) || '');
     const reply = await leaderReply({
       provider, key, model,
       text: body, recent: recent.map((r: any) => ({ role: r.author_role === 'user' ? 'user' : 'member', name: r.author_name, text: r.body })),
-      room: 'الغرفة'
+      room: 'الغرفة', memory
     });
     if (reply.ok) {
       await sql`insert into public.messages (room_id, member_id, author_name, author_role, body)
