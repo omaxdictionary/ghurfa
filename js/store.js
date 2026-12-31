@@ -128,6 +128,14 @@ function load() {
     s.owner = s.owner || { name: 'عمر' };
     s.supervision = s.supervision || { on: false, memberId: null };
     s.panel = s.panel || { side: 'left', hidden: false };
+    // older builds wrote notices into the transcript; they are not messages
+    if (Array.isArray(s.messages)) {
+      const kept = s.messages.filter((m) => m && m.role !== 'notice');
+      if (kept.length !== s.messages.length) {
+        s.messages = kept;
+        try { localStorage.setItem('ghurfa.state.v1', JSON.stringify(s)); } catch (e) { /* private mode */ }
+      }
+    }
     if (s.panel.side !== 'left' && s.panel.side !== 'right') s.panel.side = 'left';
     s.models = s.models || {};
     s.memory = s.memory || {};

@@ -743,7 +743,8 @@ function renderMessages() {
       lastDayKey = dk;
       dom.messages.appendChild(el('div', 'day', esc(formatDay(m.ts))));
     }
-    dom.messages.appendChild(m.role === 'notice' ? noticeNode(m) : msgNode(m));
+    if (m.role === 'notice') continue;
+      dom.messages.appendChild(msgNode(m));
   }
   if (atBottom) scrollToBottom(false);
 }
@@ -1514,14 +1515,29 @@ function applyModeration(msg, member) {
   save();
 }
 
-const noticeUndo = new Map();
+/* notices never enter the transcript: they live in their own line above the composer,
+   they dismiss themselves, and they can be closed by hand */
 function pushNotice(title, text, undo) {
-  let key = null;
-  if (undo) {
-    key = 'u-' + Math.random().toString(36).slice(2);
-    noticeUndo.set(key, undo);
+  let host = document.getElementById('noticeHost');
+  if (!host) {
+    host = el('div', 'noticehost');
+    host.id = 'noticeHost';
+    document.body.appendChild(host);
   }
-  addMessage({ role: 'notice', title, text, undo: key });
+  const bar = el('div', 'nbar');
+  const body = el('div', 'ntext');
+  body.innerHTML = `<b>${esc(title || 'إجراء')}</b>${text ? ' — ' + esc(text) : ''}`;
+  const close = el('button', 'nx', '×');
+  close.setAttribute('aria-label', 'اقفل');
+  close.onclick = () => bar.remove();
+  bar.append(ICON.shield, body, close);
+  if (undo) {
+    const u = el('button', 'undo', 'تراجع');
+    u.onclick = () => { undo(); bar.remove(); };
+    bar.appendChild(u);
+  }
+  host.appendChild(bar);
+  setTimeout(() => { if (bar.isConnected) bar.remove(); }, 9000);
 }
 
 /* ---------- composer ---------- */
