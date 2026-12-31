@@ -11,6 +11,18 @@ const ERR = {
   empty: 'الموديل مردّش بأي كلام. جرّب تاني أو غيّر الموديل.'
 };
 
+// why a generation stopped, in words the room can show
+const FINISH = {
+  SAFETY: 'الموديل رفض يرد على الطلب ده (فلتر المحتوى).',
+  IMAGE_SAFETY: 'جوجل رفضت توليد الصورة دي (فلتر المحتوى).',
+  PROHIBITED_CONTENT: 'الطلب فيه حاجة ممنوعة عند جوجل، فمردّش.',
+  RECITATION: 'الرد اتوقف لأنه فيه نص منقول من مصدر محمي.',
+  BLOCKLIST: 'الطلب فيه كلمة ممنوعة عند المزود.',
+  SPII: 'الطلب فيه بيانات شخصية حساسة، فالمزود وقف الرد.',
+  MAX_TOKENS: 'الرد اتقطع قبل ما يخلص.',
+  OTHER: 'الموديل وقف من غير سبب واضح.'
+};
+
 function fail(msg, status) {
   const e = new Error(msg);
   e.status = status;
@@ -152,7 +164,7 @@ export const PROVIDERS = {
       });
       return sortModels(out);
     },
-    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image }) {
+    async *stream({ key, model, system, messages, signal, temperature = 0.9, maxTokens = 2048, meta, image, imageOut }) {
       const contents = [];
       for (const m of messages) {
         const role = m.role === 'assistant' ? 'model' : 'user';
@@ -165,6 +177,11 @@ export const PROVIDERS = {
         const last = contents[contents.length - 1];
         if (last.role === 'user') last.parts.push({ inline_data: { mime_type: 'image/jpeg', data: image.b64 } });
       }
+      // an image model only draws when the request asks for a picture; TEXT stays on
+      // so it can still answer in words when it declines to draw.
+      const gen = { temperature, topP: 0.95 };
+      if (imageOut) gen.responseModalities = ['TEXT', 'IMAGE'];
+      else gen.maxOutputTokens = maxTokens;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -173,16 +190,19 @@ export const PROVIDERS = {
         body: JSON.stringify({
           systemInstruction: system ? { parts: [{ text: system }] } : undefined,
           contents,
-          generationConfig: { temperature, topP: 0.95, maxOutputTokens: maxTokens }
+          generationConfig: gen
         })
       });
       if (!res.ok) await throwFor(res);
       if (meta) meta.rate = readRate(res.headers);
       let any = false;
+      let finish = null;
       for await (const data of sse(res)) {
         let j;
         try { j = JSON.parse(data); } catch { continue; }
-        const parts = j?.candidates?.[0]?.content?.parts || [];
+        const cand = j?.candidates?.[0];
+        if (cand?.finishReason && cand.finishReason !== 'STOP') finish = cand.finishReason;
+        const parts = cand?.content?.parts || [];
         for (const p of parts) {
           if (p.text) { any = true; yield p.text; }
           const inline = p.inlineData || p.inline_data;
@@ -200,7 +220,7 @@ export const PROVIDERS = {
         const block = j?.promptFeedback?.blockReason;
         if (block && !any) throw new Error('الموديل رفض يرد على الرسالة دي (فلتر المحتوى).');
       }
-      if (!any) throw new Error(ERR.empty);
+      if (!any) throw new Error(finish ? (FINISH[finish] || `الموديل وقف قبل ما يرجّع حاجة (${finish}).`) : ERR.empty);
     }
   },
 
@@ -482,10 +502,10 @@ export async function listModels(provider, key) {
   return p.listModels(key);
 }
 
-export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image }) {
+export async function* streamReply({ provider, key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut }) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error('مزوّد غير معروف');
-  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image });
+  yield* p.stream({ key, model, system, messages, signal, temperature, maxTokens, meta, image, imageOut });
 }
 
 export function friendlyError(e) {

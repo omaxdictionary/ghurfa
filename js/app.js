@@ -583,6 +583,9 @@ function msgNode(m) {
     text.innerHTML = markdownish(m.text || '');
   }
   body.appendChild(text);
+  if (m.noImage && m.status === 'done') {
+    body.appendChild(el('div', 'imgcap', 'الموديل مردّش بصورة — ده رده بالكلام.'));
+  }
 
   if (m.status === 'done') {
     const meta = el('div', 'meta');
@@ -1214,6 +1217,7 @@ async function attemptReply(member, model, ctx, key) {
       temperature: TEMP[member.perm?.creativity] ?? 0.85,
       maxTokens: MAXTOK[member.perm?.length] ?? 2048,
       image: ctx.image || null,
+      imageOut: isImageModel(member),
       meta
     })) {
       bump(20000);
@@ -1230,6 +1234,9 @@ async function attemptReply(member, model, ctx, key) {
     if (!text.trim() && !msg.image) throw new Error('الموديل مردّش بأي كلام.');
     if (msg.image) await revealImage(msg);
     else {
+      // an image member that answered in words only: keep the words, drop the frame,
+      // and say plainly that no picture came back instead of leaving it spinning
+      if (isImageModel(member) && text.trim()) msg.noImage = true;
       const fw = dom.messages.querySelector(`.msg[data-id="${msg.id}"] .imgwrap`);
       if (fw) { stopImgSteps(msg.id); fw.classList.add('gone'); }
     }
@@ -1344,6 +1351,9 @@ async function respond(member, opts = {}) {
     if (res.ok) { buildRoomMemory(); logSelf(member, res.text || ''); return true; }
     const next = await modelFallback(member, res, attempt);
     if (!next || next === model) {
+      // a failure with no category of its own (a safety stop, a refusal, a network error)
+      // keeps the message on screen with the provider's own words instead of a generic card
+      if (!res.kind || res.kind === 'other') return true;
       failMember(member, { kind: res.kind, model, msgId: res.msgId });
       return true;
     }
