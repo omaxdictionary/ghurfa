@@ -47,3 +47,15 @@ export async function readTasks() {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.json();
 }
+
+// the worker's two moves: take a task exactly once, then report what actually came back
+async function taskRoute(body) {
+  const res = await fetch(SUPABASE_URL + '/functions/v1/task', {
+    method: 'POST', headers: headers(), body: JSON.stringify(body)
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.ok === false) throw new Error(out.error || 'HTTP ' + res.status);
+  return out;
+}
+export const claimTask = (id) => taskRoute({ op: 'claim', id });
+export const reportTask = (id, fields) => taskRoute(Object.assign({ op: 'report', id }, fields));

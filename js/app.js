@@ -8,7 +8,7 @@ import {
 import { PROVIDERS, QUOTA, listModels, streamReply, friendlyError, testKey, prettyModelName, readKeyUsage, effortOf } from './providers.js';
 import { LOGOS, logoKey, KNOWN_BRANDS } from './logos.js';
 import { putBlob, getBlob, prepareImage, blobToDataUrl, readText, isTextFile, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from './files.js';
-import { saveKeysToRoom, postUserMessage, readTasks } from './supabase-room.js';
+import { saveKeysToRoom, postUserMessage, readTasks, claimTask, reportTask } from './supabase-room.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => {
@@ -2229,6 +2229,11 @@ async function boot() {
       .catch(() => { /* no backend yet: the room behaves as before */ });
   }
 
+  // the room's worker: whatever the assistant assigned, the member it named does here
+  taskWorkerTick().catch(() => {});
+  setInterval(() => { taskWorkerTick().catch(() => {}); }, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) taskWorkerTick().catch(() => {}); });
+
   // the extension's accounts join the room, and follow it while it is open
   if (claudeExt()) {
     syncClaudeAccounts().catch(() => {});
@@ -2527,6 +2532,72 @@ function openPanel(title, node, opts) {
     e.preventDefault();
   });
   return wrap;
+}
+
+/* ---------- شغل الغرفة: the worker ---------- */
+// A task assigned to a member is done by that member, with its own key, in this room - which
+// is why it runs while the room is open. The board only changes when the call actually came
+// back: a result it produced, or the provider's own words when it failed.
+const runningTasks = new Set();
+
+function taskKeyFor(m) {
+  if (m.acctId) return claudeKeyFor(m.acctId);
+  const ks = keysFor(m.provider);
+  return ks && ks.length ? ks[0] : '';
+}
+
+async function runTask(task, m) {
+  const claim = await claimTask(task.id).catch(() => null);
+  if (!claim || !claim.ok) return;          // another tab took it, or the board moved on
+  const t = claim.task || task;
+  const started = Date.now();
+  const meta = {};
+  try {
+    let text = '';
+    const ask = t.brief + (t.note ? '\n\nتصحيح من القائد: ' + t.note : '') +
+      '\n\n(ده شغل جوه الغرفة. رد بالنتيجة نفسها بس، من غير مقدمات.)';
+    const system = systemFor(m) + (t.goal ? '\n\nالمهمة الكبيرة اللي الشغل ده جزء منها: ' + t.goal : '');
+    for await (const chunk of streamReply({
+      provider: m.provider, key: taskKeyFor(m), model: m.model,
+      system, messages: [{ role: 'user', content: ask }],
+      temperature: 0.7, maxTokens: 1400, effort: m.effort || null,
+      account: m.acctId || null, meta
+    })) {
+      if (typeof chunk === 'string') text += chunk;
+    }
+    text = text.trim();
+    if (!text) throw Object.assign(new Error('الموديل مردّش بأي كلام.'), { providerMsg: '' });
+    m.last = { at: Date.now(), ok: true, ms: Date.now() - started, model: m.model, provider: m.provider };
+    save();
+    await reportTask(t.id, {
+      status: 'done', result: text.slice(0, 8000),
+      tokens: (meta.usage && meta.usage.total) || null,
+      provider: m.provider, model: m.model
+    });
+  } catch (e) {
+    m.last = { at: Date.now(), ok: false, ms: Date.now() - started, error: friendlyError(e), status: e && e.status, kind: e && e.kind, model: m.model, provider: m.provider };
+    save();
+    await reportTask(t.id, {
+      status: 'failed',
+      error: friendlyError(e),
+      provider_msg: (e && e.providerMsg) || '',
+      provider: m.provider, model: m.model
+    }).catch(() => {});
+  }
+}
+
+async function taskWorkerTick() {
+  if (document.hidden) return;
+  let tasks = [];
+  try { tasks = await readTasks(); } catch { return; }
+  for (const t of tasks) {
+    if (t.status !== 'assigned' || runningTasks.has(t.id)) continue;
+    const m = state.members.find((x) => x.name.trim() === String(t.owner_name || '').trim());
+    if (!m || m.muted) continue;
+    if (!taskKeyFor(m)) continue;           // no key here: the board keeps saying اتسندت, honestly
+    runningTasks.add(t.id);
+    runTask(t, m).catch(() => {}).finally(() => runningTasks.delete(t.id));
+  }
 }
 
 /* ---------- شغل الغرفة: the board ---------- */
