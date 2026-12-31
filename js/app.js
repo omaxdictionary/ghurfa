@@ -191,7 +191,7 @@ function imageFrameDone(m, member) {
 }
 
 /* ---------- room director: who answers, and in what register ---------- */
-const BUILD = 'ghurfa-v61';
+const BUILD = 'ghurfa-v62';
 const BUILD_SHORT = BUILD.replace('ghurfa-', '');
 
 const RX_TECH = /كود|برمج|api|خطأ|ايرور|error|داتا|قاعدة بيانات|سيرفر|أداء|اداء|سبيد|تست|ديبلوي|باگ|bug|موديل|توكن|مفتاح|منطق|رياض|معادل|تحليل|أرشكتشر|دالة|function/i;
@@ -518,7 +518,8 @@ function renderHeader() {
   dom.roomName.textContent = 'الغرفة';
   const live = state.members.filter((m) => !m.muted);
   const muted = state.members.length - live.length;
-  const parts = [`${state.members.length} أعضاء`];
+  const nAll = state.members.length;
+  const parts = [nAll === 1 ? 'عضو واحد' : `${nAll} أعضاء`];
   parts.push(BUILD_SHORT);
   if (muted) parts.push(`${muted} مكتوم`);
   if (!state.members.some((m) => memberReady(m))) parts.push('محتاج مفتاح');

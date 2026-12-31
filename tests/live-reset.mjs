@@ -1,0 +1,38 @@
+import puppeteer from 'puppeteer-core';
+const BASE = 'https://ghurfa-50b35.web.app';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const p = await b.newPage();
+await p.setViewport({ width: 400, height: 880, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+await p.setRequestInterception(true);
+p.on('request', (req) => {
+  if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: cors, body: '' });
+  if (req.url().includes('supabase.co')) return req.respond({ status: 200, headers: { ...cors, 'Content-Type': 'application/json' }, body: '[]' });
+  req.continue();
+});
+const safe = async (fn, tries = 6) => { for (let i = 0; i < tries; i++) { try { return await fn(); } catch { await sleep(800); } } return 'unreadable'; };
+await p.goto(BASE + '/', { waitUntil: 'networkidle2' });
+await p.evaluate(() => localStorage.clear());
+await p.reload({ waitUntil: 'networkidle2' });
+await sleep(800);
+await p.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem('ghurfa.state.v1'));
+  s.keys = { groq: 'gsk_TEST' };
+  s.members = [{ id: '5', name: 'GPT OSS 120B', provider: 'groq', model: 'openai/gpt-oss-120b', family: 'gptoss', auto: true, perm: {} }];
+  s.theme = 'dark';
+  localStorage.setItem('ghurfa.state.v1', JSON.stringify(s));
+});
+await p.reload({ waitUntil: 'networkidle2' });
+await sleep(2200);
+console.log('live header:', await safe(() => p.evaluate(() => document.querySelector('#roomSub').textContent.trim())));
+await p.screenshot({ path: '/workspace/shots/out/V1-live-build-dark.png' });
+await p.goto(BASE + '/reset', { waitUntil: 'load' });
+await sleep(250);
+await p.screenshot({ path: '/workspace/shots/out/V2-live-reset-page.png' });
+console.log('reset page line:', await safe(() => p.evaluate(() => document.querySelector('#build').textContent)));
+await sleep(6000);
+console.log('after reset url:', p.url().replace(/\?.*/, '?…'));
+console.log('after reset header:', await safe(() => p.evaluate(() => document.querySelector('#roomSub').textContent.trim())));
+console.log('after reset caches:', await safe(() => p.evaluate(() => caches.keys())));
+await b.close();
