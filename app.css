@@ -1259,3 +1259,31 @@ body.sheet-open .typing, body.sheet-open .replybar{ visibility: hidden; }
 .limbar{height:5px;border-radius:3px;background:var(--surface-3);margin-top:7px;overflow:hidden}
 .limfill{height:100%;background:var(--accent);border-radius:3px}
 .limtxt{margin-top:4px;font-size:10.5px;color:var(--text-3)}
+
+/* the accounts dialog */
+.dlgwrap{position:fixed;inset:0;z-index:120;background:color-mix(in srgb, #000 55%, transparent);
+  display:grid;place-items:center;padding:16px;opacity:0;transition:opacity .2s var(--ease)}
+.dlgwrap.in{opacity:1}
+.dlg{width:min(460px,100%);max-height:78vh;overflow:auto;background:var(--surface);border:1px solid var(--line-2);
+  border-radius:22px;box-shadow:var(--shadow-lg);padding:16px;transform:translateY(8px);transition:transform .2s var(--ease)}
+.dlgwrap.in .dlg{transform:none}
+.dlghead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.dlghead h2{font-size:16px;font-weight:700}
+.acctadd{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:12px;
+  border-radius:16px;border:1px dashed color-mix(in srgb, #E07B39 55%, transparent);
+  background:color-mix(in srgb, #E07B39 12%, transparent);color:#E07B39;font-size:13.5px;font-weight:700;cursor:pointer}
+.acctadd.sm{width:auto;padding:8px 12px;font-size:12.5px;border-style:solid}
+.acctadd .plus{width:22px;height:22px;border-radius:50%;background:#E07B39;color:#fff;display:grid;place-items:center;font-size:16px;line-height:1}
+.dlgnote{margin:8px 0 12px;font-size:11px;color:var(--text-3);line-height:1.6}
+.dlgempty{font-size:12px;color:var(--text-3);padding:14px;text-align:center}
+.acctcard{border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px;background:var(--surface-2)}
+.acctcard .an{font-size:13.5px;font-weight:600}
+.acctcard .ae{font-size:11px;color:var(--text-3);direction:ltr;text-align:start;margin-top:2px}
+.acctrm{width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:transparent;color:var(--text-3);font-size:15px;line-height:1;cursor:pointer;flex:none}
+.acctcard .amodels{margin-top:8px;font-size:11.5px;color:var(--text-2);line-height:1.6}
+.acctcard .amodels b{color:var(--text-3);font-weight:600;margin-inline-end:4px}
+.astate{margin-top:8px;font-size:11.5px;display:flex;align-items:center;gap:6px;color:var(--text-2)}
+.astate .dot{width:6px;height:6px;border-radius:50%;background:var(--accent-2)}
+.astate.bad{color:var(--danger)}
+.astate.bad .dot{background:var(--danger)}
+.tag.accttag{background:color-mix(in srgb, #D97757 18%, transparent);color:#D97757;font-weight:600}

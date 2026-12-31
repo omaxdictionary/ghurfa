@@ -515,7 +515,7 @@ function renderHeader() {
   const muted = state.members.length - live.length;
   const parts = [`${state.members.length} أعضاء`];
   if (muted) parts.push(`${muted} مكتوم`);
-  if (!state.keys.gemini && !state.keys.groq && !state.keys.openrouter && !state.keys.anthropic) parts.push('محتاج مفتاح');
+  if (!state.members.some((m) => memberReady(m))) parts.push('محتاج مفتاح');
   dom.roomSub.textContent = parts.join(' · ');
   document.documentElement.dataset.theme = state.theme === 'system'
     ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
@@ -589,6 +589,7 @@ function msgNode(m) {
   const head = el('div', 'head');
   const name = el('span', 'name', esc(mine ? (state.owner.name || 'أنت') : (member ? member.name : m.name || 'عضو')));
   head.appendChild(name);
+  if (member && member.acctId && m.model) head.appendChild(el('span', 'tag accttag', prettyModelName(m.model)));
   if (member && member.role === 'moderator') head.appendChild(el('span', 'tag', 'مشرف'));
   if (member && member.muted) head.appendChild(el('span', 'tag', 'مكتوم'));
   if (m.byOperator) head.appendChild(el('span', 'tag', 'بصلاحية المشرف'));
@@ -1358,6 +1359,79 @@ async function syncClaudeAccounts() {
   }
   if (changed) { save(); renderAll(); }
   return true;
+}
+
+// the accounts live in one dialog: a + that adds, and a card per account
+function openAccountsDialog() {
+  const wrap = el('div', 'dlgwrap');
+  const dlg = el('div', 'dlg');
+  const head = el('div', 'dlghead');
+  head.appendChild(el('h2', null, 'حسابات Claude'));
+  const x = el('button', 'icon-btn ghost', '×');
+  x.setAttribute('aria-label', 'اقفل');
+  const shut = () => { wrap.classList.remove('in'); setTimeout(() => wrap.remove(), 200); };
+  x.onclick = shut;
+  head.appendChild(x);
+  dlg.appendChild(head);
+
+  const addBtn = el('button', 'acctadd');
+  addBtn.innerHTML = '<span class="plus">+</span><span>ضيف حساب</span>';
+  addBtn.onclick = () => { claudeAddCurrent().then(() => paint()); };
+  dlg.appendChild(addBtn);
+  dlg.appendChild(el('div', 'dlgnote', 'كل حساب بيبقى عضو لوحده في الغرفة، بحدوده ودوره.'));
+
+  const list = el('div', 'acctlist');
+  dlg.appendChild(list);
+
+  const paint = () => {
+    list.innerHTML = '';
+    const accs = state.members.filter((m) => m.acctId);
+    if (!accs.length) {
+      list.appendChild(el('div', 'dlgempty', 'مفيش حساب متضاف. دوس + فوق وضيف اللي فاتح دلوقتي.'));
+      return;
+    }
+    for (const m of accs) {
+      const card = el('div', 'acctcard');
+      const top = el('div', 'row between');
+      const who = el('div', 'grow');
+      who.innerHTML = `<div class="an">${esc(m.name)}</div><div class="ae">${esc((m.acct && m.acct.email) || 'من غير إيميل معروف')}</div>`;
+      top.appendChild(who);
+      const rm = el('button', 'acctrm', '×');
+      rm.setAttribute('aria-label', 'شيل الحساب');
+      rm.onclick = () => { claudeRemove(m.acctId).then(() => paint()); };
+      top.appendChild(rm);
+      card.appendChild(top);
+
+      const models = state.models['anthropic:' + m.acctId] || [];
+      const names = models.filter((x) => x.chat !== false).slice(0, 3).map((x) => x.label || x.id);
+      const mrow = el('div', 'amodels');
+      mrow.innerHTML = `<b>موديلاته</b> ${models.length ? esc(names.join('، ')) + (models.length > 3 ? ` و${models.length - 3} كمان` : '') : 'بيقرا موديلات الحساب…'}`;
+      card.appendChild(mrow);
+
+      const st = memberState(m);
+      const srow = el('div', 'astate ' + st.cls);
+      srow.innerHTML = `<span class="dot"></span>${esc(st.text)}`;
+      card.appendChild(srow);
+      const lim = m.acct ? acctLimit(m.acct) : null;
+      if (lim && lim.frac != null) {
+        const bar = el('div', 'limbar');
+        const fill = el('div', 'limfill');
+        fill.style.width = Math.round(lim.frac * 100) + '%';
+        bar.appendChild(fill);
+        card.appendChild(bar);
+        card.appendChild(el('div', 'limtxt', 'فاضل ' + lim.text + (m.acct.blockedUntil && m.acct.blockedUntil > Date.now() ? ' · يرجع ' + clockOf(m.acct.blockedUntil) : '')));
+      } else if (lim) {
+        card.appendChild(el('div', 'limtxt', 'فاضل ' + lim.text));
+      }
+      list.appendChild(card);
+    }
+  };
+  paint();
+
+  wrap.appendChild(dlg);
+  wrap.onclick = (e) => { if (e.target === wrap) shut(); };
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('in'));
 }
 
 async function claudeAddCurrent() {
@@ -3755,30 +3829,18 @@ function openSettings(focusProvider) {
   moodCard.appendChild(strictRow);
   box.appendChild(moodCard);
 
-  if (claudeExt()) {
+  {
     const accCard = el('div', 'card');
     accCard.appendChild(el('h3', null, 'حسابات Claude'));
-    accCard.appendChild(el('p', null, 'الإضافة اللي على الجهاز بتحمل حسابات claude.ai، وكل حساب بيظهر عضو لوحده في الغرفة.'));
-    const addBtn = el('button', 'btn sm block', 'ضيف الحساب اللي فاتح دلوقتي');
-    addBtn.onclick = () => claudeAddCurrent();
-    accCard.appendChild(addBtn);
-    const listBox = el('div');
-    const paintAcc = () => {
-      listBox.innerHTML = '';
-      const accs = state.members.filter((m) => m.acctId);
-      if (!accs.length) { listBox.appendChild(el('div', 'hintline', 'مفيش حساب متضاف من الإضافة لسه.')); return; }
-      for (const m of accs) {
-        const row = el('div', 'row between');
-        row.style.marginTop = '8px';
-        row.appendChild(el('span', 'hintline', m.name));
-        const rm = el('button', 'btn sm', 'شيل');
-        rm.onclick = () => { claudeRemove(m.acctId); setTimeout(paintAcc, 300); };
-        row.appendChild(rm);
-        listBox.appendChild(row);
-      }
-    };
-    paintAcc();
-    accCard.appendChild(listBox);
+    accCard.appendChild(el('p', null, 'حسابات claude.ai اللي على الجهاز بتتحول لأعضاء في الغرفة — كل حساب بحدوده ودوره.'));
+    const row = el('div', 'row');
+    const addBtn = el('button', 'acctadd sm');
+    addBtn.innerHTML = '<span class="plus">+</span><span>حسابات Claude</span>';
+    addBtn.onclick = openAccountsDialog;
+    row.appendChild(addBtn);
+    const n = state.members.filter((m) => m.acctId).length;
+    row.appendChild(el('span', 'hintline', n ? n + ' حساب في الغرفة' : 'مفيش حساب متضاف'));
+    accCard.appendChild(row);
     accCard.style.marginBottom = '16px';
     box.appendChild(accCard);
   }
