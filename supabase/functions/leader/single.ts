@@ -71,6 +71,34 @@ async function callClaude({ key, model, system, user, fetchImpl }) {
   return { ok: true, text: out, usage: body.usage || null };
 }
 
+async function callGroq({ key, model, system, user, fetchImpl }) {
+  const res = await fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${key}`
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user }
+      ],
+      temperature: 0.7,
+      max_completion_tokens: 700
+    })
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (body && body.error && body.error.message) || `HTTP ${res.status}`;
+    return { ok: false, error: msg, status: res.status };
+  }
+  const choice = (body.choices && body.choices[0]) || {};
+  const out = String((choice.message && choice.message.content) || '').trim();
+  if (!out) return { ok: false, error: 'الموديل مردّش بأي كلام', status: res.status };
+  return { ok: true, text: out, usage: body.usage || null };
+}
+
 // one reply, or one honest error — never a silent retry loop
 async function leaderReply({ provider, key, model, text, recent, room, fetchImpl = fetch }) {
   const started = Date.now();
@@ -79,7 +107,9 @@ async function leaderReply({ provider, key, model, text, recent, room, fetchImpl
   try {
     out = provider === 'anthropic'
       ? await callClaude({ key, model, system, user, fetchImpl })
-      : await callGemini({ key, model, system, user, fetchImpl });
+      : provider === 'groq'
+        ? await callGroq({ key, model, system, user, fetchImpl })
+        : await callGemini({ key, model, system, user, fetchImpl });
   } catch (e) {
     out = { ok: false, error: String((e && e.message) || e || 'مش قادر أوصل للموديل') };
   }
