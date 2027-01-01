@@ -738,6 +738,7 @@ html[data-theme="light"] .msg.brand-alibabacloud { --brand: #B34A00; }
 .tstack .tav:first-child { margin-inline-start: 0; }
 .tlabel { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tcount { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tpos { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-inline-start: 2px; }
 .tdots { display: inline-flex; gap: 3px; flex: 0 0 auto; }
 .tdots i { width: 5px; height: 5px; border-radius: 50%; background: var(--dc, var(--text-3)); animation: tb 1.1s infinite; }
 .tdots.neutral i { background: var(--text-3); }

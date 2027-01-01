@@ -6,10 +6,18 @@ import { SUPABASE_URL, SUPABASE_KEY } from './supabase-room.js';
 
 const headers = () => ({ apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY });
 
+// a read that hangs must not hold the tick: eight seconds and it is a failed read, and the
+// next tick tries again. nothing is logged on purpose; the room shows the leader's own state.
 async function read(path) {
-  const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { headers: headers(), cache: 'no-store' });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { headers: headers(), cache: 'no-store', signal: ctl.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 export function startLeaderLive({ room, onMessage, onState }) {

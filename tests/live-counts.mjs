@@ -1,0 +1,45 @@
+import puppeteer from 'puppeteer-core';
+const BASE = 'https://ghurfa-50b35.web.app/';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const p = await b.newPage();
+await p.setViewport({ width: 400, height: 880, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+await p.setRequestInterception(true);
+p.on('request', (req) => {
+  if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: cors, body: '' });
+  if (req.url().includes('supabase.co')) return req.respond({ status: 200, headers: { ...cors, 'Content-Type': 'application/json' }, body: '[]' });
+  req.continue();
+});
+const seed = async (members) => {
+  await p.evaluate((ms) => {
+    const s = JSON.parse(localStorage.getItem('ghurfa.state.v1'));
+    s.keys = { groq: 'gsk_TEST' };
+    s.members = ms;
+    s.theme = 'dark';
+    localStorage.setItem('ghurfa.state.v1', JSON.stringify(s));
+  }, members);
+  await p.reload({ waitUntil: 'networkidle2' });
+  await sleep(1800);
+};
+await p.goto(BASE, { waitUntil: 'networkidle2' });
+await p.evaluate(() => localStorage.clear());
+await p.reload({ waitUntil: 'networkidle2' });
+await sleep(700);
+const groq = { id: '5', name: 'GPT OSS 120B', provider: 'groq', model: 'openai/gpt-oss-120b', family: 'gptoss', auto: true, perm: {} };
+const acct = { id: '6', name: 'Omar', provider: 'anthropic', model: 'claude-sonnet-5-6', family: 'claude', auto: true, perm: {}, acctId: 'a1', acct: { ok: false } };
+await seed([groq, acct]);
+console.log('room header, one stopped:', await p.evaluate(() => document.querySelector('#roomSub').textContent.trim()));
+await p.evaluate(() => document.querySelector('#btnMembers').click());
+await sleep(800);
+console.log('members header, one stopped:', await p.evaluate(() => document.querySelector('.mscreen .sv-sub .grow').textContent.trim()));
+await p.screenshot({ path: '/workspace/shots/out/C1-live-counts-one.png' });
+const acct2 = { id: '7', name: 'Second', provider: 'anthropic', model: 'claude-haiku-5-5', family: 'claude', auto: true, perm: {}, acctId: 'a2', acct: { ok: false } };
+await seed([groq, acct, acct2]);
+await p.evaluate(() => document.querySelector('#btnMembers').click());
+await sleep(800);
+console.log('members header, two stopped:', await p.evaluate(() => document.querySelector('.mscreen .sv-sub .grow').textContent.trim()));
+await p.screenshot({ path: '/workspace/shots/out/C2-live-counts-two.png' });
+await seed([groq]);
+console.log('room header, one member:', await p.evaluate(() => document.querySelector('#roomSub').textContent.trim()));
+await b.close();

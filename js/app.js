@@ -68,6 +68,8 @@ let mentions = [];
 let streaming = null; // {controller, messageId}
 let installPrompt = null;
 let typingSet = new Set();
+let roundPos = 0;      // which member of the round is answering now
+let roundLen = 0;      // how many are in this round at all
 let roundResting = new Set();   // members left alone this round: model gone or resting
 let typingOpen = false;
 let pendingReply = null;
@@ -191,7 +193,7 @@ function imageFrameDone(m, member) {
 }
 
 /* ---------- room director: who answers, and in what register ---------- */
-const BUILD = 'ghurfa-v62';
+const BUILD = 'ghurfa-v63';
 const BUILD_SHORT = BUILD.replace('ghurfa-', '');
 
 const RX_TECH = /كود|برمج|api|خطأ|ايرور|error|داتا|قاعدة بيانات|سيرفر|أداء|اداء|سبيد|تست|ديبلوي|باگ|bug|موديل|توكن|مفتاح|منطق|رياض|معادل|تحليل|أرشكتشر|دالة|function/i;
@@ -412,6 +414,8 @@ function renderTyping() {
   dots.innerHTML = '<i></i><i></i><i></i>';
   box.appendChild(dots);
   if (many && typingOpen) box.appendChild(el('span', 'tlabel', esc(ids.map((id) => memberById(id).name).join('، '))));
+  // a queue of members is not a hang: say where the round has got to
+  if (roundLen > 1) box.appendChild(el('span', 'tpos', `${Math.min(roundPos + 1, roundLen)} من ${roundLen}`));
   box.classList.add('on');
   box.classList.toggle('multi', many);
   box.onclick = () => { if (!many) return; typingOpen = !typingOpen; renderTyping(); };
@@ -748,6 +752,11 @@ function msgNode(m) {
     text.innerHTML = markdownish(m.text || '');
   }
   body.appendChild(text);
+  if (m.status === 'error' && member) {
+    const again = el('button', 'btn sm retryline', 'جرّب تاني');
+    again.onclick = () => retryMember(m);
+    body.appendChild(again);
+  }
   if (m.status === 'done') maybeExpand(text, body, m.text, 320);
   if (m.noImage && m.status === 'done') {
     body.appendChild(el('div', 'imgcap', 'الموديل مردّش بصورة — ده رده بالكلام.'));
@@ -1132,6 +1141,13 @@ function failCard(member, kind) {
       tail: 'مش هتفضل مستني: جرّب تاني، أو خلّي حد يرد مكانه.'
     };
   }
+  if (kind === 'stuck') {
+    return {
+      head: 'مردش',
+      line: 'العضو قعد دقيقة من غير أي رد، فمش هتفضل مستني.',
+      tail: 'جرّب تاني، أو خلّي حد يرد مكانه.'
+    };
+  }
   if (kind === 'down') {
     return {
       head: 'الخدمة واقعة',
@@ -1168,6 +1184,15 @@ function failCard(member, kind) {
   };
 }
 
+function withTimeout(p, ms, label) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      reject(Object.assign(new Error('timeout'), { kind: 'timeout', label: label || '' }));
+    }, ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 function coverFor(member) {
   const pool = state.members.filter((m) => m.id !== member.id && m.role !== 'moderator' && !m.muted && memberReady(m));
   if (!pool.length) return null;
@@ -1198,6 +1223,12 @@ function failNode(m) {
   const txt = el('span', 'ftxt');
   const who = el('b', null, esc(m.name || 'عضو'));
   txt.append(who, document.createTextNode(' — ' + String(f.line || f.head || 'مردش').trim()));
+  if (f.kind === 'stuck' || f.kind === 'timeout' || f.kind === 'other') {
+    const again = el('button', 'fx retry', 'جرّب تاني');
+    again.setAttribute('aria-label', 'جرّب تاني');
+    again.onclick = (e) => { e.stopPropagation(); retryMember(m); };
+    wrap.append(again);
+  }
   const x = el('button', 'fx', '×');
   x.setAttribute('aria-label', 'امسح السطر');
   x.onclick = () => {
@@ -1206,6 +1237,23 @@ function failNode(m) {
   };
   wrap.append(el('span', 'fdot'), txt, x);
   return wrap;
+}
+
+// the same member, asked the same thing again, without touching the rest of the room
+function retryMember(failMsg) {
+  const member = failMsg && failMsg.memberId ? memberById(failMsg.memberId) : null;
+  const i = state.messages.findIndex((x) => x.id === (failMsg && failMsg.id));
+  if (i >= 0) state.messages.splice(i, 1);
+  save(true);
+  renderAll();
+  if (!member) return;
+  if (streaming) return;
+  typingSet.add(member.id);
+  renderTyping();
+  respondWatched(member, {}).then(() => {
+    typingSet.delete(member.id);
+    renderTyping();
+  });
 }
 
 /* ---------- streaming ---------- */
@@ -1701,7 +1749,7 @@ async function liveModels(provider, force = false, account = null) {
   if (!force && cache && cache.length) return cache;
   const key = account ? claudeKeyFor(account) : (state.keys[provider] || '').trim();
   if (!key) return [];
-  const list = await listModels(provider, key, account || undefined);
+  const list = await withTimeout(listModels(provider, key, account || undefined), 8000, 'list-models');
   // keep what the provider said about each model: chat or not, paid or free, and why
   state.models[cacheKey] = list.map((x) => ({
     id: x.id, label: x.label || x.id, free: !!x.free,
@@ -1735,14 +1783,18 @@ async function attemptReply(member, model, ctx, key, provider, account) {
   });
   renderMessages();
   const controller = new AbortController();
-  streaming = { controller, msgId: msg.id };
+  streaming = { controller, msgId: msg.id, memberId: member.id, lastAt: Date.now() };
   setSendState();
   let text = '';
   let loopChecked = 0;
   const meta = {};
   let timedOut = false;
   let idle = null;
-  const bump = (ms) => { clearTimeout(idle); idle = setTimeout(() => { timedOut = true; controller.abort(); }, ms); };
+  const bump = (ms) => {
+    if (streaming) streaming.lastAt = Date.now();
+    clearTimeout(idle);
+    idle = setTimeout(() => { timedOut = true; controller.abort(); }, ms);
+  };
   bump(25000);
   try {
     for await (const chunk of streamReply({
@@ -1850,6 +1902,52 @@ async function attemptReply(member, model, ctx, key, provider, account) {
   }
 }
 
+
+// A member that hangs must never leave the room spinning. After a minute with no movement
+// the room says «مردش» on that member and its dot goes off, while the call keeps running:
+// if the answer turns up later it lands in the same place and the red line goes away.
+const WATCH_MS = Math.max(4000, Number((typeof localStorage !== 'undefined' && localStorage.getItem('ghurfa.watchMs')) || 0) || 60000);
+async function respondWatched(member, opts) {
+  const started = Date.now();
+  let settled = false;
+  let failId = null;
+  const call = respond(member, opts).then((ok) => { settled = true; return ok; }, () => { settled = true; return false; });
+  call.then((ok) => {
+    if (failId && ok) {
+      const i = state.messages.findIndex((x) => x.id === failId);
+      if (i >= 0) { state.messages.splice(i, 1); save(true); renderMessages(); }
+    }
+  });
+  while (!settled) {
+    await new Promise((r) => setTimeout(r, 2000));
+    if (settled) break;
+    const live = streaming && streaming.memberId === member.id;
+    const last = live ? (streaming.lastAt || started) : started;
+    if (Date.now() - last < WATCH_MS) continue;
+    typingSet.delete(member.id);
+    renderTyping();
+    const row = live ? state.messages.find((x) => x.id === streaming.msgId) : null;
+    if (row) {
+      row.status = 'error';
+      row.error = 'مردش — استنيت دقيقة والرد مجاش.';
+      row.text = '';
+      save(true);
+      renderMessages();
+    } else {
+      const f = failMember(member, { kind: 'stuck' });
+      failId = f && f.id;
+    }
+    // the room is not busy any more: he can write again and the composer is not stuck
+    // behind a call that may never come back. if it does come back, it still lands.
+    streaming = null;
+    setSendState();
+    member.last = { at: Date.now(), ok: false, ms: Date.now() - started, error: 'مش بيرد', kind: 'timeout', model: member.model, provider: member.provider };
+    save();
+    break;
+  }
+  if (!settled) return false;   // the call keeps going in the background; a late answer lands
+  return await call;
+}
 
 async function respond(member, opts = {}) {
   // an account member has its own key from the extension; a plain member needs a saved one
@@ -2117,6 +2215,8 @@ async function sendUser() {
 
   buildRoomMemory();
   typingSet = new Set(targets.map((m) => m.id));
+  roundLen = targets.length;
+  roundPos = 0;
   renderTyping();
   let said = null;
   for (const m of targets) {
@@ -2124,14 +2224,17 @@ async function sendUser() {
     const roundHint = said
       ? `${said.name} رد قبلك في نفس الدور. علّق على كلامه بالاسم لو ينفع، ومتكررش اللي قاله.`
       : null;
-    const ok = await respond(m, { roundHint });
+    const ok = await respondWatched(m, { roundHint });
     typingSet.delete(m.id);
+    roundPos += 1;
     renderTyping();
     if (!ok) continue;
     const last = [...state.messages].reverse().find((x) => x.role === 'member' && x.status === 'done');
     if (last) said = { name: last.name, text: last.text };
   }
   typingSet.clear();
+  roundLen = 0;
+  roundPos = 0;
   renderTyping();
   if (roundResting.size) {
     const names = [...roundResting].map((id) => memberById(id)).filter(Boolean).map((m) => m.name);
